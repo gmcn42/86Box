@@ -451,6 +451,29 @@ static s3_t             *reset_state = NULL;
 #define SERIAL_PORT_SCR (1 << 2)
 #define SERIAL_PORT_SDR (1 << 3)
 
+/* Drawing Command register (CMD, 9AE8h): 86C928 p. 10-9, Vision864 and Vision964 p. 18-8, Trio32/64
+   p. 18-11, Trio64V+ p. 20-8. */
+#define S3_CMD_WRITE              (1 << 0) /* -RD/WT: write, up to the 805i (later always 1) */
+#define S3_CMD_PX_MD              (1 << 1) /* Multiple pixels (across the plane) */
+#define S3_CMD_LAST_POF           (1 << 2) /* Last pixel off */
+#define S3_CMD_DIR_TYP            (1 << 3) /* Radial */
+#define S3_CMD_DRAW_YES           (1 << 4)
+#define S3_CMD_DRWG_DIR           0x00e0 /* Drawing direction: the angle of radial lines, else the next three */
+#define S3_CMD_DIR_X_POS          (1 << 5)
+#define S3_CMD_DIR_Y_MAJ          (1 << 6)
+#define S3_CMD_DIR_Y_POS          (1 << 7)
+#define S3_CMD_WAIT_YES           (1 << 8) /* Wait for CPU data */
+#define S3_CMD_BUS_SIZE           0x0600
+#define S3_CMD_BUS_SIZE_8         0x0000
+#define S3_CMD_BUS_SIZE_16        0x0200
+#define S3_CMD_BUS_SIZE_32        0x0400
+#define S3_CMD_BUS_SIZE_32_ACROSS 0x0600    /* Across the plane only */
+#define S3_CMD_TYPE_3             (1 << 11) /* 4th bit of the command type: Vision868/968 and Trio64 only */
+#define S3_CMD_BYTE_SWP           (1 << 12)
+#define S3_CMD_TYPE               0xe000
+#define S3_CMD_TYPE_LINE          0x2000
+#define S3_CMD_TYPE_SHIFT         13
+
 static void s3_updatemapping(s3_t *s3);
 
 static void     s3_accel_write(uint32_t addr, uint8_t val, void *priv);
@@ -691,13 +714,13 @@ s3_accel_read_transfer(const s3_t *s3, uint32_t addr, int offset)
 static int
 s3_cpu_src(s3_t *s3)
 {
-    if (!(s3->accel.cmd & 0x100))
+    if (!(s3->accel.cmd & S3_CMD_WAIT_YES))
         return 0;
 
     if (s3->chip >= S3_VISION964)
         return 1;
 
-    if (s3->accel.cmd & 1)
+    if (s3->accel.cmd & S3_CMD_WRITE)
         return 1;
 
     return 0;
@@ -706,13 +729,13 @@ s3_cpu_src(s3_t *s3)
 static int
 s3_cpu_dest(s3_t *s3)
 {
-    if (!(s3->accel.cmd & 0x100))
+    if (!(s3->accel.cmd & S3_CMD_WAIT_YES))
         return 0;
 
     if (s3->chip >= S3_VISION964)
         return 0;
 
-    if (s3->accel.cmd & 1)
+    if (s3->accel.cmd & S3_CMD_WRITE)
         return 0;
 
     return 1;
@@ -734,15 +757,15 @@ s3_accel_out_pixtrans_w(s3_t *s3, uint16_t val)
 {
     const svga_t *svga = &s3->svga;
 
-    if (s3->accel.cmd & 0x100) {
+    if (s3->accel.cmd & S3_CMD_WAIT_YES) {
         s3_log("S3 PIXTRANS_W write: cmd=%03x, pixelcntl=%02x, frgdmix=%02x, bkgdmix=%02x, "
                "curx=%d, val=%04x.\n", s3->accel.cmd, s3->accel.multifunc[0x0a],
                s3->accel.frgd_mix, s3->accel.bkgd_mix, s3->accel.cur_x, val);
-        switch (s3->accel.cmd & 0x600) {
-            case 0x000:
-                if (((s3->accel.multifunc[0xa] & 0xc0) == 0x80) || (s3->accel.cmd & 0x02)) {
+        switch (s3->accel.cmd & S3_CMD_BUS_SIZE) {
+            case S3_CMD_BUS_SIZE_8:
+                if (((s3->accel.multifunc[0xa] & 0xc0) == 0x80) || (s3->accel.cmd & S3_CMD_PX_MD)) {
                     if (((s3->accel.frgd_mix & 0x60) != 0x40) || ((s3->accel.bkgd_mix & 0x60) != 0x40)) {
-                        if (s3->accel.cmd & 0x1000)
+                        if (s3->accel.cmd & S3_CMD_BYTE_SWP)
                             val = (val >> 8) | (val << 8);
 
                         s3->accel_start(8, 1, val | (val << 16), 0, s3);
@@ -751,10 +774,10 @@ s3_accel_out_pixtrans_w(s3_t *s3, uint16_t val)
                 } else
                     s3->accel_start(1, 1, 0xffffffff, val | (val << 16), s3);
                 break;
-            case 0x200:
-                if (((s3->accel.multifunc[0xa] & 0xc0) == 0x80) || (s3->accel.cmd & 0x02)) {
+            case S3_CMD_BUS_SIZE_16:
+                if (((s3->accel.multifunc[0xa] & 0xc0) == 0x80) || (s3->accel.cmd & S3_CMD_PX_MD)) {
                     if (((s3->accel.frgd_mix & 0x60) != 0x40) || ((s3->accel.bkgd_mix & 0x60) != 0x40)) {
-                        if (s3->accel.cmd & 0x1000)
+                        if (s3->accel.cmd & S3_CMD_BYTE_SWP)
                             val = (val >> 8) | (val << 8);
 
                         s3->accel_start(16, 1, val | (val << 16), 0, s3);
@@ -763,10 +786,10 @@ s3_accel_out_pixtrans_w(s3_t *s3, uint16_t val)
                 } else
                     s3->accel_start(2, 1, 0xffffffff, val | (val << 16), s3);
                 break;
-            case 0x400:
-                if (((s3->accel.multifunc[0xa] & 0xc0) == 0x80) || (s3->accel.cmd & 0x02)) {
+            case S3_CMD_BUS_SIZE_32:
+                if (((s3->accel.multifunc[0xa] & 0xc0) == 0x80) || (s3->accel.cmd & S3_CMD_PX_MD)) {
                     if (((s3->accel.frgd_mix & 0x60) != 0x40) || ((s3->accel.bkgd_mix & 0x60) != 0x40)) {
-                        if (s3->accel.cmd & 0x1000)
+                        if (s3->accel.cmd & S3_CMD_BYTE_SWP)
                             val = (val >> 8) | (val << 8);
 
                         if (svga->crtc[0x53] & 0x08)
@@ -778,11 +801,11 @@ s3_accel_out_pixtrans_w(s3_t *s3, uint16_t val)
                 } else
                     s3->accel_start(4, 1, 0xffffffff, val | (val << 16), s3);
                 break;
-            case 0x600:
+            case S3_CMD_BUS_SIZE_32_ACROSS:
                 if (s3->chip == S3_TRIO32 || s3->chip == S3_VISION968 || s3->chip == S3_VISION868 || s3->chip >= S3_TRIO64V) {
-                    if (((s3->accel.multifunc[0xa] & 0xc0) == 0x80) || (s3->accel.cmd & 0x02)) {
+                    if (((s3->accel.multifunc[0xa] & 0xc0) == 0x80) || (s3->accel.cmd & S3_CMD_PX_MD)) {
                         if (((s3->accel.frgd_mix & 0x60) != 0x40) || ((s3->accel.bkgd_mix & 0x60) != 0x40)) {
-                            if (s3->accel.cmd & 0x1000)
+                            if (s3->accel.cmd & S3_CMD_BYTE_SWP)
                                 val = (val >> 8) | (val << 8);
                             s3->accel_start(8, 1, (val >> 8) & 0xff, 0, s3);
                             s3->accel_start(8, 1, val & 0xff, 0, s3);
@@ -800,12 +823,12 @@ s3_accel_out_pixtrans_w(s3_t *s3, uint16_t val)
 static void
 s3_accel_out_pixtrans_l(s3_t *s3, uint32_t val)
 {
-    if (s3->accel.cmd & 0x100) {
-        switch (s3->accel.cmd & 0x600) {
-            case 0x000:
-                if (((s3->accel.multifunc[0xa] & 0xc0) == 0x80) || (s3->accel.cmd & 0x02)) {
+    if (s3->accel.cmd & S3_CMD_WAIT_YES) {
+        switch (s3->accel.cmd & S3_CMD_BUS_SIZE) {
+            case S3_CMD_BUS_SIZE_8:
+                if (((s3->accel.multifunc[0xa] & 0xc0) == 0x80) || (s3->accel.cmd & S3_CMD_PX_MD)) {
                     if (((s3->accel.frgd_mix & 0x60) != 0x40) || ((s3->accel.bkgd_mix & 0x60) != 0x40)) {
-                        if (s3->accel.cmd & 0x1000)
+                        if (s3->accel.cmd & S3_CMD_BYTE_SWP)
                             val = ((val & 0xff00ff00) >> 8) | ((val & 0x00ff00ff) << 8);
 
                         s3->accel_start(8, 1, val, 0, s3);
@@ -819,10 +842,10 @@ s3_accel_out_pixtrans_l(s3_t *s3, uint32_t val)
                     s3->accel_start(1, 1, 0xffffffff, val >> 16, s3);
                 }
                 break;
-            case 0x200:
-                if (((s3->accel.multifunc[0xa] & 0xc0) == 0x80) || (s3->accel.cmd & 0x02)) {
+            case S3_CMD_BUS_SIZE_16:
+                if (((s3->accel.multifunc[0xa] & 0xc0) == 0x80) || (s3->accel.cmd & S3_CMD_PX_MD)) {
                     if (((s3->accel.frgd_mix & 0x60) != 0x40) || ((s3->accel.bkgd_mix & 0x60) != 0x40)) {
-                        if (s3->accel.cmd & 0x1000)
+                        if (s3->accel.cmd & S3_CMD_BYTE_SWP)
                             val = ((val & 0xff00ff00) >> 8) | ((val & 0x00ff00ff) << 8);
 
                         s3->accel_start(16, 1, val, 0, s3);
@@ -836,10 +859,10 @@ s3_accel_out_pixtrans_l(s3_t *s3, uint32_t val)
                     s3->accel_start(2, 1, 0xffffffff, val >> 16, s3);
                 }
                 break;
-            case 0x400:
-                if (((s3->accel.multifunc[0xa] & 0xc0) == 0x80) || (s3->accel.cmd & 0x02)) {
+            case S3_CMD_BUS_SIZE_32:
+                if (((s3->accel.multifunc[0xa] & 0xc0) == 0x80) || (s3->accel.cmd & S3_CMD_PX_MD)) {
                     if (((s3->accel.frgd_mix & 0x60) != 0x40) || ((s3->accel.bkgd_mix & 0x60) != 0x40)) {
-                        if (s3->accel.cmd & 0x1000)
+                        if (s3->accel.cmd & S3_CMD_BYTE_SWP)
                             val = ((val & 0xff000000) >> 24) | ((val & 0x00ff0000) >> 8) | ((val & 0x0000ff00) << 8) | ((val & 0x000000ff) << 24);
 
                         s3->accel_start(32, 1, val, 0, s3);
@@ -848,11 +871,11 @@ s3_accel_out_pixtrans_l(s3_t *s3, uint32_t val)
                 } else
                     s3->accel_start(4, 1, 0xffffffff, val, s3);
                 break;
-            case 0x600:
+            case S3_CMD_BUS_SIZE_32_ACROSS:
                 if ((s3->chip == S3_TRIO32) || (s3->chip == S3_VISION968) || (s3->chip == S3_VISION868) || (s3->chip >= S3_TRIO64V)) {
-                    if (((s3->accel.multifunc[0xa] & 0xc0) == 0x80) || (s3->accel.cmd & 0x02)) {
+                    if (((s3->accel.multifunc[0xa] & 0xc0) == 0x80) || (s3->accel.cmd & S3_CMD_PX_MD)) {
                         if (((s3->accel.frgd_mix & 0x60) != 0x40) || ((s3->accel.bkgd_mix & 0x60) != 0x40)) {
-                            if (s3->accel.cmd & 0x1000)
+                            if (s3->accel.cmd & S3_CMD_BYTE_SWP)
                                 val = ((val & 0xff000000) >> 24) | ((val & 0x00ff0000) >> 8) | ((val & 0x0000ff00) << 8) | ((val & 0x000000ff) << 24);
 
                             s3->accel_start(8, 1, (val >> 24) & 0xff, 0, s3);
@@ -876,11 +899,11 @@ s3_accel_out_pixtrans_l(s3_t *s3, uint32_t val)
 static void
 s3_accel_line_pattern(s3_t *s3, uint32_t val)
 {
-    if ((s3->chip < S3_86C928) || ((s3->accel.multifunc[0xa] & 0xc0) != 0x80) || ((s3->accel.cmd & 0xe902) != 0x2102) || ((s3->accel.cmd & 0x600) == 0x600))
+    if ((s3->chip < S3_86C928) || ((s3->accel.multifunc[0xa] & 0xc0) != 0x80) || ((s3->accel.cmd & (S3_CMD_TYPE | S3_CMD_TYPE_3 | S3_CMD_WAIT_YES | S3_CMD_PX_MD)) != (S3_CMD_TYPE_LINE | S3_CMD_WAIT_YES | S3_CMD_PX_MD)) || ((s3->accel.cmd & S3_CMD_BUS_SIZE) == S3_CMD_BUS_SIZE_32_ACROSS))
         return;
 
     for (int i = 0; s3->accel.line_wait && (i < 4096); i++) { /* Each pass draws one pixel or more */
-        if (s3->accel.cmd & 0x400)
+        if (s3->accel.cmd & S3_CMD_BUS_SIZE_32)
             s3_accel_out_pixtrans_l(s3, val);
         else
             s3_accel_out_pixtrans_w(s3, val);
@@ -1079,7 +1102,7 @@ s3_accel_out_fifo(s3_t *s3, uint16_t port, uint8_t val)
             s3->accel.cx = (int16_t) (s3->accel.cur_x & 0xfff);
             s3->accel.cy = (int16_t) (s3->accel.cur_y & 0xfff);
 
-            if (s3->accel.cmd & 0x1000) {
+            if (s3->accel.cmd & S3_CMD_BYTE_SWP) {
                 s3_short_stroke_start(s3, s3->accel.short_stroke & 0xff);
                 s3_short_stroke_start(s3, s3->accel.short_stroke >> 8);
             } else {
@@ -1424,10 +1447,10 @@ s3_accel_out_fifo(s3_t *s3, uint16_t port, uint8_t val)
                 if (s3_cpu_dest(s3))
                     break;
                 s3->accel.pix_trans[0] = val;
-                if (s3->accel.cmd & 0x100) {
-                    switch (s3->accel.cmd & 0x600) {
-                        case 0x000:
-                            if (((s3->accel.multifunc[0xa] & 0xc0) == 0x80) || (s3->accel.cmd & 2)) {
+                if (s3->accel.cmd & S3_CMD_WAIT_YES) {
+                    switch (s3->accel.cmd & S3_CMD_BUS_SIZE) {
+                        case S3_CMD_BUS_SIZE_8:
+                            if (((s3->accel.multifunc[0xa] & 0xc0) == 0x80) || (s3->accel.cmd & S3_CMD_PX_MD)) {
                                 if (((s3->accel.frgd_mix & 0x60) != 0x40) || ((s3->accel.bkgd_mix & 0x60) != 0x40))
                                     s3->accel_start(8, 1, s3->accel.pix_trans[0], 0, s3);
                                 else
@@ -1479,10 +1502,10 @@ s3_accel_out_fifo(s3_t *s3, uint16_t port, uint8_t val)
                 if (s3_cpu_dest(s3))
                     break;
                 s3->accel.pix_trans[1] = val;
-                if (s3->accel.cmd & 0x100) {
-                    switch (s3->accel.cmd & 0x600) {
-                        case 0x000:
-                            if (((s3->accel.multifunc[0xa] & 0xc0) == 0x80) || (s3->accel.cmd & 2)) {
+                if (s3->accel.cmd & S3_CMD_WAIT_YES) {
+                    switch (s3->accel.cmd & S3_CMD_BUS_SIZE) {
+                        case S3_CMD_BUS_SIZE_8:
+                            if (((s3->accel.multifunc[0xa] & 0xc0) == 0x80) || (s3->accel.cmd & S3_CMD_PX_MD)) {
                                 if (((s3->accel.frgd_mix & 0x60) != 0x40) ||
                                     ((s3->accel.bkgd_mix & 0x60) != 0x40))
                                     s3->accel_start(8, 1, s3->accel.pix_trans[0] |
@@ -1494,18 +1517,18 @@ s3_accel_out_fifo(s3_t *s3, uint16_t port, uint8_t val)
                                 s3->accel_start(1, 1, 0xffffffff, s3->accel.pix_trans[0] |
                                                 (s3->accel.pix_trans[1] << 8), s3);
                             break;
-                        case 0x200:
-                            if (((s3->accel.multifunc[0xa] & 0xc0) == 0x80) || (s3->accel.cmd & 2)) {
+                        case S3_CMD_BUS_SIZE_16:
+                            if (((s3->accel.multifunc[0xa] & 0xc0) == 0x80) || (s3->accel.cmd & S3_CMD_PX_MD)) {
                                 if (((s3->accel.frgd_mix & 0x60) != 0x40) ||
                                     ((s3->accel.bkgd_mix & 0x60) != 0x40)) {
-                                    if (s3->accel.cmd & 0x1000)
+                                    if (s3->accel.cmd & S3_CMD_BYTE_SWP)
                                         s3->accel_start(16, 1, s3->accel.pix_trans[1] |
                                                         (s3->accel.pix_trans[0] << 8), 0, s3);
                                     else
                                         s3->accel_start(16, 1, s3->accel.pix_trans[0] |
                                                         (s3->accel.pix_trans[1] << 8), 0, s3);
                                 } else {
-                                    if (s3->accel.cmd & 0x1000)
+                                    if (s3->accel.cmd & S3_CMD_BYTE_SWP)
                                         s3->accel_start(2, 1, 0xffffffff, s3->accel.pix_trans[1] |
                                                         (s3->accel.pix_trans[0] << 8), s3);
                                     else
@@ -1513,7 +1536,7 @@ s3_accel_out_fifo(s3_t *s3, uint16_t port, uint8_t val)
                                                         (s3->accel.pix_trans[1] << 8), s3);
                                 }
                             } else {
-                                if (s3->accel.cmd & 0x1000)
+                                if (s3->accel.cmd & S3_CMD_BYTE_SWP)
                                     s3->accel_start(2, 1, 0xffffffff, s3->accel.pix_trans[1] |
                                                     (s3->accel.pix_trans[0] << 8), s3);
                                 else
@@ -1521,9 +1544,9 @@ s3_accel_out_fifo(s3_t *s3, uint16_t port, uint8_t val)
                                                     (s3->accel.pix_trans[1] << 8), s3);
                             }
                             break;
-                        case 0x400:
+                        case S3_CMD_BUS_SIZE_32:
                             if (svga->crtc[0x53] & 0x08) {
-                                if (((s3->accel.multifunc[0xa] & 0xc0) == 0x80) || (s3->accel.cmd & 2)) {
+                                if (((s3->accel.multifunc[0xa] & 0xc0) == 0x80) || (s3->accel.cmd & S3_CMD_PX_MD)) {
                                     if (((s3->accel.frgd_mix & 0x60) != 0x40) || ((s3->accel.bkgd_mix & 0x60) != 0x40))
                                         s3->accel_start(32, 1, s3->accel.pix_trans[0] | (s3->accel.pix_trans[1] << 8), 0, s3);
                                     else
@@ -1532,9 +1555,9 @@ s3_accel_out_fifo(s3_t *s3, uint16_t port, uint8_t val)
                                     s3->accel_start(4, 1, 0xffffffff, s3->accel.pix_trans[0] | (s3->accel.pix_trans[1] << 8), s3);
                             }
                             break;
-                        case 0x600:
+                        case S3_CMD_BUS_SIZE_32_ACROSS:
                             if (s3->chip == S3_TRIO32 || s3->chip == S3_VISION968 || s3->chip == S3_VISION868 || s3->chip >= S3_TRIO64V) {
-                                if (((s3->accel.multifunc[0xa] & 0xc0) == 0x80) || (s3->accel.cmd & 2)) {
+                                if (((s3->accel.multifunc[0xa] & 0xc0) == 0x80) || (s3->accel.cmd & S3_CMD_PX_MD)) {
                                     if (((s3->accel.frgd_mix & 0x60) != 0x40) || ((s3->accel.bkgd_mix & 0x60) != 0x40)) {
                                         s3->accel_start(8, 1, s3->accel.pix_trans[1], 0, s3);
                                         s3->accel_start(8, 1, s3->accel.pix_trans[0], 0, s3);
@@ -1764,10 +1787,10 @@ s3_accel_out_fifo(s3_t *s3, uint16_t port, uint8_t val)
             if (s3_cpu_dest(s3))
                 break;
             s3->accel.pix_trans[0] = val;
-            if (s3->accel.cmd & 0x100) {
-                switch (s3->accel.cmd & 0x600) {
-                    case 0x000:
-                        if (((s3->accel.multifunc[0xa] & 0xc0) == 0x80) || (s3->accel.cmd & 0x02)) {
+            if (s3->accel.cmd & S3_CMD_WAIT_YES) {
+                switch (s3->accel.cmd & S3_CMD_BUS_SIZE) {
+                    case S3_CMD_BUS_SIZE_8:
+                        if (((s3->accel.multifunc[0xa] & 0xc0) == 0x80) || (s3->accel.cmd & S3_CMD_PX_MD)) {
                             if (((s3->accel.frgd_mix & 0x60) != 0x40) || ((s3->accel.bkgd_mix & 0x60) != 0x40))
                                 s3->accel_start(8, 1, s3->accel.pix_trans[0], 0, s3);
                             else
@@ -1789,10 +1812,10 @@ s3_accel_out_fifo(s3_t *s3, uint16_t port, uint8_t val)
             if (s3_cpu_dest(s3))
                 break;
             s3->accel.pix_trans[1] = val;
-            if (s3->accel.cmd & 0x100) {
-                switch (s3->accel.cmd & 0x600) {
-                    case 0x000:
-                        if (((s3->accel.multifunc[0xa] & 0xc0) == 0x80) || (s3->accel.cmd & 2)) {
+            if (s3->accel.cmd & S3_CMD_WAIT_YES) {
+                switch (s3->accel.cmd & S3_CMD_BUS_SIZE) {
+                    case S3_CMD_BUS_SIZE_8:
+                        if (((s3->accel.multifunc[0xa] & 0xc0) == 0x80) || (s3->accel.cmd & S3_CMD_PX_MD)) {
                             if (((s3->accel.frgd_mix & 0x60) != 0x40) ||
                                 ((s3->accel.bkgd_mix & 0x60) != 0x40))
                                 s3->accel_start(8, 1, s3->accel.pix_trans[0] |
@@ -1804,18 +1827,18 @@ s3_accel_out_fifo(s3_t *s3, uint16_t port, uint8_t val)
                             s3->accel_start(1, 1, 0xffffffff, s3->accel.pix_trans[0] |
                                             (s3->accel.pix_trans[1] << 8), s3);
                         break;
-                    case 0x200:
-                        if (((s3->accel.multifunc[0xa] & 0xc0) == 0x80) || (s3->accel.cmd & 2)) {
+                    case S3_CMD_BUS_SIZE_16:
+                        if (((s3->accel.multifunc[0xa] & 0xc0) == 0x80) || (s3->accel.cmd & S3_CMD_PX_MD)) {
                             if (((s3->accel.frgd_mix & 0x60) != 0x40) ||
                                 ((s3->accel.bkgd_mix & 0x60) != 0x40)) {
-                                if (s3->accel.cmd & 0x1000)
+                                if (s3->accel.cmd & S3_CMD_BYTE_SWP)
                                     s3->accel_start(16, 1, s3->accel.pix_trans[1] |
                                                     (s3->accel.pix_trans[0] << 8), 0, s3);
                                 else
                                     s3->accel_start(16, 1, s3->accel.pix_trans[0] |
                                                     (s3->accel.pix_trans[1] << 8), 0, s3);
                             } else {
-                                if (s3->accel.cmd & 0x1000)
+                                if (s3->accel.cmd & S3_CMD_BYTE_SWP)
                                     s3->accel_start(2, 1, 0xffffffff, s3->accel.pix_trans[1] |
                                                     (s3->accel.pix_trans[0] << 8), s3);
                                 else
@@ -1823,7 +1846,7 @@ s3_accel_out_fifo(s3_t *s3, uint16_t port, uint8_t val)
                                                     (s3->accel.pix_trans[1] << 8), s3);
                             }
                         } else {
-                            if (s3->accel.cmd & 0x1000)
+                            if (s3->accel.cmd & S3_CMD_BYTE_SWP)
                                 s3->accel_start(2, 1, 0xffffffff, s3->accel.pix_trans[1] |
                                                 (s3->accel.pix_trans[0] << 8), s3);
                             else
@@ -1831,9 +1854,9 @@ s3_accel_out_fifo(s3_t *s3, uint16_t port, uint8_t val)
                                                 (s3->accel.pix_trans[1] << 8), s3);
                         }
                         break;
-                    case 0x400:
+                    case S3_CMD_BUS_SIZE_32:
                         if (svga->crtc[0x53] & 0x08) {
-                            if (((s3->accel.multifunc[0xa] & 0xc0) == 0x80) || (s3->accel.cmd & 2)) {
+                            if (((s3->accel.multifunc[0xa] & 0xc0) == 0x80) || (s3->accel.cmd & S3_CMD_PX_MD)) {
                                 if (((s3->accel.frgd_mix & 0x60) != 0x40) || ((s3->accel.bkgd_mix & 0x60) != 0x40))
                                     s3->accel_start(32, 1, s3->accel.pix_trans[0] | (s3->accel.pix_trans[1] << 8), 0, s3);
                                 else
@@ -1842,9 +1865,9 @@ s3_accel_out_fifo(s3_t *s3, uint16_t port, uint8_t val)
                                 s3->accel_start(4, 1, 0xffffffff, s3->accel.pix_trans[0] | (s3->accel.pix_trans[1] << 8), s3);
                         }
                         break;
-                    case 0x600:
+                    case S3_CMD_BUS_SIZE_32_ACROSS:
                         if (s3->chip == S3_TRIO32 || s3->chip == S3_VISION968 || s3->chip == S3_VISION868 || s3->chip >= S3_TRIO64V) {
-                            if (((s3->accel.multifunc[0xa] & 0xc0) == 0x80) || (s3->accel.cmd & 2)) {
+                            if (((s3->accel.multifunc[0xa] & 0xc0) == 0x80) || (s3->accel.cmd & S3_CMD_PX_MD)) {
                                 if (((s3->accel.frgd_mix & 0x60) != 0x40) || ((s3->accel.bkgd_mix & 0x60) != 0x40)) {
                                     s3->accel_start(8, 1, s3->accel.pix_trans[1], 0, s3);
                                     s3->accel_start(8, 1, s3->accel.pix_trans[0], 0, s3);
@@ -1870,10 +1893,10 @@ s3_accel_out_fifo(s3_t *s3, uint16_t port, uint8_t val)
             if (s3_cpu_dest(s3))
                 break;
             s3->accel.pix_trans[3] = val;
-            if (s3->accel.cmd & 0x100) {
-                switch (s3->accel.cmd & 0x600) {
-                    case 0x000:
-                        if (((s3->accel.multifunc[0xa] & 0xc0) == 0x80) || (s3->accel.cmd & 2)) {
+            if (s3->accel.cmd & S3_CMD_WAIT_YES) {
+                switch (s3->accel.cmd & S3_CMD_BUS_SIZE) {
+                    case S3_CMD_BUS_SIZE_8:
+                        if (((s3->accel.multifunc[0xa] & 0xc0) == 0x80) || (s3->accel.cmd & S3_CMD_PX_MD)) {
                             if (((s3->accel.frgd_mix & 0x60) != 0x40) || ((s3->accel.bkgd_mix & 0x60) != 0x40))
                                 s3->accel_start(8, 1, s3->accel.pix_trans[0] | (s3->accel.pix_trans[1] << 8) | (s3->accel.pix_trans[2] << 16) | (s3->accel.pix_trans[3] << 24), 0, s3);
                             else
@@ -1881,28 +1904,28 @@ s3_accel_out_fifo(s3_t *s3, uint16_t port, uint8_t val)
                         } else
                             s3->accel_start(1, 1, 0xffffffff, s3->accel.pix_trans[0] | (s3->accel.pix_trans[1] << 8) | (s3->accel.pix_trans[2] << 16) | (s3->accel.pix_trans[3] << 24), s3);
                         break;
-                    case 0x200:
-                        if (((s3->accel.multifunc[0xa] & 0xc0) == 0x80) || (s3->accel.cmd & 2)) {
+                    case S3_CMD_BUS_SIZE_16:
+                        if (((s3->accel.multifunc[0xa] & 0xc0) == 0x80) || (s3->accel.cmd & S3_CMD_PX_MD)) {
                             if (((s3->accel.frgd_mix & 0x60) != 0x40) || ((s3->accel.bkgd_mix & 0x60) != 0x40)) {
-                                if (s3->accel.cmd & 0x1000)
+                                if (s3->accel.cmd & S3_CMD_BYTE_SWP)
                                     s3->accel_start(16, 1, s3->accel.pix_trans[3] | (s3->accel.pix_trans[2] << 8) | (s3->accel.pix_trans[1] << 16) | (s3->accel.pix_trans[0] << 24), 0, s3);
                                 else
                                     s3->accel_start(16, 1, s3->accel.pix_trans[0] | (s3->accel.pix_trans[1] << 8) | (s3->accel.pix_trans[2] << 16) | (s3->accel.pix_trans[3] << 24), 0, s3);
                             } else {
-                                if (s3->accel.cmd & 0x1000)
+                                if (s3->accel.cmd & S3_CMD_BYTE_SWP)
                                     s3->accel_start(2, 1, 0xffffffff, s3->accel.pix_trans[3] | (s3->accel.pix_trans[2] << 8) | (s3->accel.pix_trans[1] << 16) | (s3->accel.pix_trans[0] << 24), s3);
                                 else
                                     s3->accel_start(2, 1, 0xffffffff, s3->accel.pix_trans[0] | (s3->accel.pix_trans[1] << 8) | (s3->accel.pix_trans[2] << 16) | (s3->accel.pix_trans[3] << 24), s3);
                             }
                         } else {
-                            if (s3->accel.cmd & 0x1000)
+                            if (s3->accel.cmd & S3_CMD_BYTE_SWP)
                                 s3->accel_start(2, 1, 0xffffffff, s3->accel.pix_trans[3] | (s3->accel.pix_trans[2] << 8) | (s3->accel.pix_trans[1] << 16) | (s3->accel.pix_trans[0] << 24), s3);
                             else
                                 s3->accel_start(2, 1, 0xffffffff, s3->accel.pix_trans[0] | (s3->accel.pix_trans[1] << 8) | (s3->accel.pix_trans[2] << 16) | (s3->accel.pix_trans[3] << 24), s3);
                         }
                         break;
-                    case 0x400:
-                        if (((s3->accel.multifunc[0xa] & 0xc0) == 0x80) || (s3->accel.cmd & 2)) {
+                    case S3_CMD_BUS_SIZE_32:
+                        if (((s3->accel.multifunc[0xa] & 0xc0) == 0x80) || (s3->accel.cmd & S3_CMD_PX_MD)) {
                             if (((s3->accel.frgd_mix & 0x60) != 0x40) || ((s3->accel.bkgd_mix & 0x60) != 0x40))
                                 s3->accel_start(32, 1, s3->accel.pix_trans[0] | (s3->accel.pix_trans[1] << 8) | (s3->accel.pix_trans[2] << 16) | (s3->accel.pix_trans[3] << 24), 0, s3);
                             else
@@ -1910,9 +1933,9 @@ s3_accel_out_fifo(s3_t *s3, uint16_t port, uint8_t val)
                         } else
                             s3->accel_start(4, 1, 0xffffffff, s3->accel.pix_trans[0] | (s3->accel.pix_trans[1] << 8) | (s3->accel.pix_trans[2] << 16) | (s3->accel.pix_trans[3] << 24), s3);
                         break;
-                    case 0x600:
+                    case S3_CMD_BUS_SIZE_32_ACROSS:
                         if (s3->chip == S3_TRIO32 || s3->chip == S3_VISION968 || s3->chip == S3_VISION868 || s3->chip >= S3_TRIO64V) {
-                            if (((s3->accel.multifunc[0xa] & 0xc0) == 0x80) || (s3->accel.cmd & 2)) {
+                            if (((s3->accel.multifunc[0xa] & 0xc0) == 0x80) || (s3->accel.cmd & S3_CMD_PX_MD)) {
                                 if (((s3->accel.frgd_mix & 0x60) != 0x40) || ((s3->accel.bkgd_mix & 0x60) != 0x40)) {
                                     s3->accel_start(8, 1, s3->accel.pix_trans[3], 0, s3);
                                     s3->accel_start(8, 1, s3->accel.pix_trans[2], 0, s3);
@@ -1976,7 +1999,7 @@ s3_accel_out_fifo_w(s3_t *s3, uint16_t port, uint16_t val)
                 s3->accel.cx = (int16_t) (s3->accel.cur_x & 0xfff);
                 s3->accel.cy = (int16_t) (s3->accel.cur_y & 0xfff);
 
-                if (s3->accel.cmd & 0x1000) {
+                if (s3->accel.cmd & S3_CMD_BYTE_SWP) {
                     s3_short_stroke_start(s3, s3->accel.short_stroke & 0xff);
                     s3_short_stroke_start(s3, s3->accel.short_stroke >> 8);
                 } else {
@@ -2196,8 +2219,8 @@ s3_accel_write_fifo(s3_t *s3, uint32_t addr, uint8_t val)
 
     if (svga->crtc[0x53] & 0x08) {
         if ((addr & 0x1ffff) < 0x8000) {
-            if (s3->accel.cmd & 0x100) {
-                if (((s3->accel.multifunc[0xa] & 0xc0) == 0x80) || (s3->accel.cmd & 0x02)) {
+            if (s3->accel.cmd & S3_CMD_WAIT_YES) {
+                if (((s3->accel.multifunc[0xa] & 0xc0) == 0x80) || (s3->accel.cmd & S3_CMD_PX_MD)) {
                     if (((s3->accel.frgd_mix & 0x60) != 0x40) || ((s3->accel.bkgd_mix & 0x60) != 0x40))
                         s3->accel_start(8, 1, val | (val << 8) | (val << 16) | (val << 24), 0, s3);
                     else
@@ -2219,9 +2242,9 @@ s3_accel_write_fifo(s3_t *s3, uint32_t addr, uint8_t val)
                 s3_accel_out_fifo(s3, addr & 0xffff, val);
         } else {
 mmio_byte_write:
-            if (s3->accel.cmd & 0x100) {
-                if ((s3->accel.cmd & 0x600) == 0x200) {
-                    if (((s3->accel.multifunc[0xa] & 0xc0) == 0x80) || (s3->accel.cmd & 0x02)) {
+            if (s3->accel.cmd & S3_CMD_WAIT_YES) {
+                if ((s3->accel.cmd & S3_CMD_BUS_SIZE) == S3_CMD_BUS_SIZE_16) {
+                    if (((s3->accel.multifunc[0xa] & 0xc0) == 0x80) || (s3->accel.cmd & S3_CMD_PX_MD)) {
                         if (((s3->accel.frgd_mix & 0x60) != 0x40) || ((s3->accel.bkgd_mix & 0x60) != 0x40))
                             s3->accel_start(16, 1, val | (val << 8) | (val << 16) | (val << 24), 0, s3);
                         else
@@ -2229,7 +2252,7 @@ mmio_byte_write:
                     } else
                         s3->accel_start(2, 1, 0xffffffff, val | (val << 8) | (val << 16) | (val << 24), s3);
                 } else {
-                    if (((s3->accel.multifunc[0xa] & 0xc0) == 0x80) || (s3->accel.cmd & 0x02)) {
+                    if (((s3->accel.multifunc[0xa] & 0xc0) == 0x80) || (s3->accel.cmd & S3_CMD_PX_MD)) {
                         if (((s3->accel.frgd_mix & 0x60) != 0x40) || ((s3->accel.bkgd_mix & 0x60) != 0x40))
                             s3->accel_start(8, 1, val | (val << 8) | (val << 16) | (val << 24), 0, s3);
                         else
@@ -5649,7 +5672,7 @@ s3_accel_in(uint16_t port, void *priv)
         case 0x9949:
         case 0x9ae9:
             temp = 0;
-            s3_log("FIFO=%x, cmd=%d, sy=%d.\n", s3_enable_fifo(s3), s3->accel.cmd >> 13, s3->accel.sy);
+            s3_log("FIFO=%x, cmd=%d, sy=%d.\n", s3_enable_fifo(s3), s3->accel.cmd >> S3_CMD_TYPE_SHIFT, s3->accel.sy);
             if (s3_enable_fifo(s3)) {
                 if (!s3->blitter_busy)
                     wake_fifo_thread(s3);
@@ -5674,7 +5697,7 @@ s3_accel_in(uint16_t port, void *priv)
                 if (s3->force_busy)
                     temp |= 0x02; /*Hardware busy*/
                 else {
-                    switch (s3->accel.cmd >> 13) { /*Some drivers may not set FIFO on but may still turn FIFO empty bits on!*/
+                    switch (s3->accel.cmd >> S3_CMD_TYPE_SHIFT) { /*Some drivers may not set FIFO on but may still turn FIFO empty bits on!*/
                         case 0:
                         case 1:
                             temp |= 0x04;
@@ -5682,7 +5705,7 @@ s3_accel_in(uint16_t port, void *priv)
                         case 2:
                         case 6:
                         case 7:
-                            if (s3->accel.cmd & 0x100) {
+                            if (s3->accel.cmd & S3_CMD_WAIT_YES) {
                                 if (s3->accel.sy < 0)
                                     temp |= 0x04;
                             } else
@@ -6493,10 +6516,10 @@ s3_accel_in(uint16_t port, void *priv)
             if (!s3_cpu_dest(s3))
                 break;
             READ_PIXTRANS_BYTE_IO(0);
-            if (s3->accel.cmd & 0x100) {
-                switch (s3->accel.cmd & 0x600) {
-                    case 0x000:
-                        if (((s3->accel.multifunc[0xa] & 0xc0) == 0x80) || (s3->accel.cmd & 0x02)) {
+            if (s3->accel.cmd & S3_CMD_WAIT_YES) {
+                switch (s3->accel.cmd & S3_CMD_BUS_SIZE) {
+                    case S3_CMD_BUS_SIZE_8:
+                        if (((s3->accel.multifunc[0xa] & 0xc0) == 0x80) || (s3->accel.cmd & S3_CMD_PX_MD)) {
                             if (((s3->accel.frgd_mix & 0x60) != 0x40) || ((s3->accel.bkgd_mix & 0x60) != 0x40))
                                 s3->accel_start(8, 1, s3->accel.pix_trans[0], 0, s3);
                             else
@@ -6504,8 +6527,8 @@ s3_accel_in(uint16_t port, void *priv)
                         } else
                             s3->accel_start(1, 1, 0xffffffff, s3->accel.pix_trans[0], s3);
                         break;
-                    case 0x200:
-                        if (((s3->accel.multifunc[0xa] & 0xc0) == 0x80) || (s3->accel.cmd & 0x02)) {
+                    case S3_CMD_BUS_SIZE_16:
+                        if (((s3->accel.multifunc[0xa] & 0xc0) == 0x80) || (s3->accel.cmd & S3_CMD_PX_MD)) {
                             if (((s3->accel.frgd_mix & 0x60) != 0x40) || ((s3->accel.bkgd_mix & 0x60) != 0x40))
                                 s3->accel_start(16, 1, s3->accel.pix_trans[0], 0, s3);
                             else
@@ -6525,10 +6548,10 @@ s3_accel_in(uint16_t port, void *priv)
             if (!s3_cpu_dest(s3))
                 break;
             READ_PIXTRANS_BYTE_IO(1);
-            if (s3->accel.cmd & 0x100) {
-                switch (s3->accel.cmd & 0x600) {
-                    case 0x000:
-                        if (((s3->accel.multifunc[0xa] & 0xc0) == 0x80) || (s3->accel.cmd & 0x02)) {
+            if (s3->accel.cmd & S3_CMD_WAIT_YES) {
+                switch (s3->accel.cmd & S3_CMD_BUS_SIZE) {
+                    case S3_CMD_BUS_SIZE_8:
+                        if (((s3->accel.multifunc[0xa] & 0xc0) == 0x80) || (s3->accel.cmd & S3_CMD_PX_MD)) {
                             if (((s3->accel.frgd_mix & 0x60) != 0x40) || ((s3->accel.bkgd_mix & 0x60) != 0x40))
                                 s3->accel_start(8, 1, s3->accel.pix_trans[0] | (s3->accel.pix_trans[1] << 8), 0, s3);
                             else
@@ -6536,21 +6559,21 @@ s3_accel_in(uint16_t port, void *priv)
                         } else
                             s3->accel_start(1, 1, 0xffffffff, s3->accel.pix_trans[0] | (s3->accel.pix_trans[1] << 8), s3);
                         break;
-                    case 0x200:
-                        if (((s3->accel.multifunc[0xa] & 0xc0) == 0x80) || (s3->accel.cmd & 0x02)) {
+                    case S3_CMD_BUS_SIZE_16:
+                        if (((s3->accel.multifunc[0xa] & 0xc0) == 0x80) || (s3->accel.cmd & S3_CMD_PX_MD)) {
                             if (((s3->accel.frgd_mix & 0x60) != 0x40) || ((s3->accel.bkgd_mix & 0x60) != 0x40)) {
-                                if (s3->accel.cmd & 0x1000)
+                                if (s3->accel.cmd & S3_CMD_BYTE_SWP)
                                     s3->accel_start(16, 1, s3->accel.pix_trans[1] | (s3->accel.pix_trans[0] << 8), 0, s3);
                                 else
                                     s3->accel_start(16, 1, s3->accel.pix_trans[0] | (s3->accel.pix_trans[1] << 8), 0, s3);
                             } else {
-                                if (s3->accel.cmd & 0x1000)
+                                if (s3->accel.cmd & S3_CMD_BYTE_SWP)
                                     s3->accel_start(2, 1, 0xffffffff, s3->accel.pix_trans[1] | (s3->accel.pix_trans[0] << 8), s3);
                                 else
                                     s3->accel_start(2, 1, 0xffffffff, s3->accel.pix_trans[0] | (s3->accel.pix_trans[1] << 8), s3);
                             }
                         } else {
-                            if (s3->accel.cmd & 0x1000)
+                            if (s3->accel.cmd & S3_CMD_BYTE_SWP)
                                 s3->accel_start(2, 1, 0xffffffff, s3->accel.pix_trans[1] | (s3->accel.pix_trans[0] << 8), s3);
                             else
                                 s3->accel_start(2, 1, 0xffffffff, s3->accel.pix_trans[0] | (s3->accel.pix_trans[1] << 8), s3);
@@ -6575,10 +6598,10 @@ s3_accel_in(uint16_t port, void *priv)
             if (!s3_cpu_dest(s3))
                 break;
             READ_PIXTRANS_BYTE_IO(3);
-            if (s3->accel.cmd & 0x100) {
-                switch (s3->accel.cmd & 0x600) {
-                    case 0x000:
-                        if (((s3->accel.multifunc[0xa] & 0xc0) == 0x80) || (s3->accel.cmd & 2)) {
+            if (s3->accel.cmd & S3_CMD_WAIT_YES) {
+                switch (s3->accel.cmd & S3_CMD_BUS_SIZE) {
+                    case S3_CMD_BUS_SIZE_8:
+                        if (((s3->accel.multifunc[0xa] & 0xc0) == 0x80) || (s3->accel.cmd & S3_CMD_PX_MD)) {
                             if (((s3->accel.frgd_mix & 0x60) != 0x40) || ((s3->accel.bkgd_mix & 0x60) != 0x40))
                                 s3->accel_start(8, 1, s3->accel.pix_trans[0] | (s3->accel.pix_trans[1] << 8) | (s3->accel.pix_trans[2] << 16) | (s3->accel.pix_trans[3] << 24), 0, s3);
                             else
@@ -6586,21 +6609,21 @@ s3_accel_in(uint16_t port, void *priv)
                         } else
                             s3->accel_start(1, 1, 0xffffffff, s3->accel.pix_trans[0] | (s3->accel.pix_trans[1] << 8) | (s3->accel.pix_trans[2] << 16) | (s3->accel.pix_trans[3] << 24), s3);
                         break;
-                    case 0x200:
-                        if (((s3->accel.multifunc[0xa] & 0xc0) == 0x80) || (s3->accel.cmd & 2)) {
+                    case S3_CMD_BUS_SIZE_16:
+                        if (((s3->accel.multifunc[0xa] & 0xc0) == 0x80) || (s3->accel.cmd & S3_CMD_PX_MD)) {
                             if (((s3->accel.frgd_mix & 0x60) != 0x40) || ((s3->accel.bkgd_mix & 0x60) != 0x40)) {
-                                if (s3->accel.cmd & 0x1000)
+                                if (s3->accel.cmd & S3_CMD_BYTE_SWP)
                                     s3->accel_start(16, 1, s3->accel.pix_trans[3] | (s3->accel.pix_trans[2] << 8) | (s3->accel.pix_trans[1] << 16) | (s3->accel.pix_trans[0] << 24), 0, s3);
                                 else
                                     s3->accel_start(16, 1, s3->accel.pix_trans[0] | (s3->accel.pix_trans[1] << 8) | (s3->accel.pix_trans[2] << 16) | (s3->accel.pix_trans[3] << 24), 0, s3);
                             } else {
-                                if (s3->accel.cmd & 0x1000)
+                                if (s3->accel.cmd & S3_CMD_BYTE_SWP)
                                     s3->accel_start(2, 1, 0xffffffff, s3->accel.pix_trans[3] | (s3->accel.pix_trans[2] << 8) | (s3->accel.pix_trans[1] << 16) | (s3->accel.pix_trans[0] << 24), s3);
                                 else
                                     s3->accel_start(2, 1, 0xffffffff, s3->accel.pix_trans[0] | (s3->accel.pix_trans[1] << 8) | (s3->accel.pix_trans[2] << 16) | (s3->accel.pix_trans[3] << 24), s3);
                             }
                         } else {
-                            if (s3->accel.cmd & 0x1000)
+                            if (s3->accel.cmd & S3_CMD_BYTE_SWP)
                                 s3->accel_start(2, 1, 0xffffffff, s3->accel.pix_trans[3] | (s3->accel.pix_trans[2] << 8) | (s3->accel.pix_trans[1] << 16) | (s3->accel.pix_trans[0] << 24), s3);
                             else
                                 s3->accel_start(2, 1, 0xffffffff, s3->accel.pix_trans[0] | (s3->accel.pix_trans[1] << 8) | (s3->accel.pix_trans[2] << 16) | (s3->accel.pix_trans[3] << 24), s3);
@@ -6640,11 +6663,11 @@ s3_accel_in_w(uint16_t port, void *priv)
             READ_PIXTRANS_WORD
 
             s3_log("PIXTRANS WORD READ=%04x.\n", s3->accel.cmd);
-            switch (s3->accel.cmd & 0x600) {
-                case 0x000:
-                    if (((s3->accel.multifunc[0xa] & 0xc0) == 0x80) || (s3->accel.cmd & 0x02)) {
+            switch (s3->accel.cmd & S3_CMD_BUS_SIZE) {
+                case S3_CMD_BUS_SIZE_8:
+                    if (((s3->accel.multifunc[0xa] & 0xc0) == 0x80) || (s3->accel.cmd & S3_CMD_PX_MD)) {
                         if (((s3->accel.frgd_mix & 0x60) != 0x40) || ((s3->accel.bkgd_mix & 0x60) != 0x40)) {
-                            if (s3->accel.cmd & 0x1000)
+                            if (s3->accel.cmd & S3_CMD_BYTE_SWP)
                                 temp = (temp >> 8) | (temp << 8);
 
                             s3->accel_start(8, 1, temp | (temp << 16), 0, s3);
@@ -6653,10 +6676,10 @@ s3_accel_in_w(uint16_t port, void *priv)
                     } else
                         s3->accel_start(1, 1, 0xffffffff, temp | (temp << 16), s3);
                     break;
-                case 0x200:
-                    if (((s3->accel.multifunc[0xa] & 0xc0) == 0x80) || (s3->accel.cmd & 0x02)) {
+                case S3_CMD_BUS_SIZE_16:
+                    if (((s3->accel.multifunc[0xa] & 0xc0) == 0x80) || (s3->accel.cmd & S3_CMD_PX_MD)) {
                         if (((s3->accel.frgd_mix & 0x60) != 0x40) || ((s3->accel.bkgd_mix & 0x60) != 0x40)) {
-                            if (s3->accel.cmd & 0x1000)
+                            if (s3->accel.cmd & S3_CMD_BYTE_SWP)
                                 temp = (temp >> 8) | (temp << 8);
 
                             s3->accel_start(16, 1, temp | (temp << 16), 0, s3);
@@ -6694,11 +6717,11 @@ s3_accel_in_l(UNUSED(uint16_t port), void *priv)
         READ_PIXTRANS_LONG
 
         s3_log("PIXTRANS LONG READ=%04x.\n", s3->accel.cmd);
-        switch (s3->accel.cmd & 0x600) {
-            case 0x000:
-                if (((s3->accel.multifunc[0xa] & 0xc0) == 0x80) || (s3->accel.cmd & 2)) {
+        switch (s3->accel.cmd & S3_CMD_BUS_SIZE) {
+            case S3_CMD_BUS_SIZE_8:
+                if (((s3->accel.multifunc[0xa] & 0xc0) == 0x80) || (s3->accel.cmd & S3_CMD_PX_MD)) {
                     if (((s3->accel.frgd_mix & 0x60) != 0x40) || ((s3->accel.bkgd_mix & 0x60) != 0x40)) {
-                        if (s3->accel.cmd & 0x1000)
+                        if (s3->accel.cmd & S3_CMD_BYTE_SWP)
                             temp = ((temp & 0xff00ff00) >> 8) | ((temp & 0x00ff00ff) << 8);
                         s3->accel_start(8, 1, temp, 0, s3);
                         s3->accel_start(8, 1, temp >> 16, 0, s3);
@@ -6711,10 +6734,10 @@ s3_accel_in_l(UNUSED(uint16_t port), void *priv)
                     s3->accel_start(1, 1, 0xffffffff, temp >> 16, s3);
                 }
                 break;
-            case 0x200:
-                if (((s3->accel.multifunc[0xa] & 0xc0) == 0x80) || (s3->accel.cmd & 2)) {
+            case S3_CMD_BUS_SIZE_16:
+                if (((s3->accel.multifunc[0xa] & 0xc0) == 0x80) || (s3->accel.cmd & S3_CMD_PX_MD)) {
                     if (((s3->accel.frgd_mix & 0x60) != 0x40) || ((s3->accel.bkgd_mix & 0x60) != 0x40)) {
-                        if (s3->accel.cmd & 0x1000)
+                        if (s3->accel.cmd & S3_CMD_BYTE_SWP)
                             temp = ((temp & 0xff00ff00) >> 8) | ((temp & 0x00ff00ff) << 8);
                         s3->accel_start(16, 1, temp, 0, s3);
                         s3->accel_start(16, 1, temp >> 16, 0, s3);
@@ -7032,9 +7055,9 @@ s3_accel_read(uint32_t addr, void *priv)
         } else if (s3_cpu_dest(s3)) {
             READ_PIXTRANS_BYTE_MM
 
-            switch (s3->accel.cmd & 0x600) {
-                case 0x000:
-                    if (((s3->accel.multifunc[0xa] & 0xc0) == 0x80) || (s3->accel.cmd & 2)) {
+            switch (s3->accel.cmd & S3_CMD_BUS_SIZE) {
+                case S3_CMD_BUS_SIZE_8:
+                    if (((s3->accel.multifunc[0xa] & 0xc0) == 0x80) || (s3->accel.cmd & S3_CMD_PX_MD)) {
                         if (((s3->accel.frgd_mix & 0x60) != 0x40) || ((s3->accel.bkgd_mix & 0x60) != 0x40))
                             s3->accel_start(8, 1, temp | (temp << 8) | (temp << 16) | (temp << 24), 0, s3);
                         else
@@ -7042,8 +7065,8 @@ s3_accel_read(uint32_t addr, void *priv)
                     } else
                         s3->accel_start(1, 1, 0xffffffff, temp | (temp << 8) | (temp << 16) | (temp << 24), s3);
                     break;
-                case 0x200:
-                    if (((s3->accel.multifunc[0xa] & 0xc0) == 0x80) || (s3->accel.cmd & 2)) {
+                case S3_CMD_BUS_SIZE_16:
+                    if (((s3->accel.multifunc[0xa] & 0xc0) == 0x80) || (s3->accel.cmd & S3_CMD_PX_MD)) {
                         if (((s3->accel.frgd_mix & 0x60) != 0x40) || ((s3->accel.bkgd_mix & 0x60) != 0x40))
                             s3->accel_start(16, 1, temp | (temp << 8) | (temp << 16) | (temp << 24), 0, s3);
                         else
@@ -7104,9 +7127,9 @@ s3_accel_read_w(uint32_t addr, void *priv)
         } else if (s3_cpu_dest(s3)) {
             READ_PIXTRANS_WORD
 
-            switch (s3->accel.cmd & 0x600) {
-                case 0x000:
-                    if (((s3->accel.multifunc[0xa] & 0xc0) == 0x80) || (s3->accel.cmd & 2)) {
+            switch (s3->accel.cmd & S3_CMD_BUS_SIZE) {
+                case S3_CMD_BUS_SIZE_8:
+                    if (((s3->accel.multifunc[0xa] & 0xc0) == 0x80) || (s3->accel.cmd & S3_CMD_PX_MD)) {
                         if (((s3->accel.frgd_mix & 0x60) != 0x40) || ((s3->accel.bkgd_mix & 0x60) != 0x40))
                             s3->accel_start(8, 1, temp | (temp << 16), 0, s3);
                         else
@@ -7114,8 +7137,8 @@ s3_accel_read_w(uint32_t addr, void *priv)
                     } else
                         s3->accel_start(1, 1, 0xffffffff, temp | (temp << 16), s3);
                     break;
-                case 0x200:
-                    if (((s3->accel.multifunc[0xa] & 0xc0) == 0x80) || (s3->accel.cmd & 2)) {
+                case S3_CMD_BUS_SIZE_16:
+                    if (((s3->accel.multifunc[0xa] & 0xc0) == 0x80) || (s3->accel.cmd & S3_CMD_PX_MD)) {
                         if (((s3->accel.frgd_mix & 0x60) != 0x40) || ((s3->accel.bkgd_mix & 0x60) != 0x40))
                             s3->accel_start(16, 1, temp | (temp << 16), 0, s3);
                         else
@@ -7287,9 +7310,9 @@ s3_accel_read_l(uint32_t addr, void *priv)
         } else if (s3_cpu_dest(s3)) {
             READ_PIXTRANS_LONG
 
-            switch (s3->accel.cmd & 0x600) {
-                case 0x000:
-                    if (((s3->accel.multifunc[0xa] & 0xc0) == 0x80) || (s3->accel.cmd & 2)) {
+            switch (s3->accel.cmd & S3_CMD_BUS_SIZE) {
+                case S3_CMD_BUS_SIZE_8:
+                    if (((s3->accel.multifunc[0xa] & 0xc0) == 0x80) || (s3->accel.cmd & S3_CMD_PX_MD)) {
                         if (((s3->accel.frgd_mix & 0x60) != 0x40) || ((s3->accel.bkgd_mix & 0x60) != 0x40)) {
                             s3->accel_start(8, 1, temp, 0, s3);
                             s3->accel_start(8, 1, temp >> 16, 0, s3);
@@ -7302,8 +7325,8 @@ s3_accel_read_l(uint32_t addr, void *priv)
                         s3->accel_start(1, 1, 0xffffffff, temp >> 16, s3);
                     }
                     break;
-                case 0x200:
-                    if (((s3->accel.multifunc[0xa] & 0xc0) == 0x80) || (s3->accel.cmd & 2)) {
+                case S3_CMD_BUS_SIZE_16:
+                    if (((s3->accel.multifunc[0xa] & 0xc0) == 0x80) || (s3->accel.cmd & S3_CMD_PX_MD)) {
                         if (((s3->accel.frgd_mix & 0x60) != 0x40) || ((s3->accel.bkgd_mix & 0x60) != 0x40)) {
                             s3->accel_start(16, 1, temp, 0, s3);
                             s3->accel_start(16, 1, temp >> 16, 0, s3);
@@ -8647,7 +8670,7 @@ s3_accel_start(int count, int cpu_input, uint32_t mix_dat, uint32_t cpu_data, vo
     uint32_t  wrt_mask     = s3->accel.wrt_mask;
     uint32_t  frgd_color   = s3->accel.frgd_color;
     uint32_t  bkgd_color   = s3->accel.bkgd_color;
-    int       cmd          = s3->accel.cmd >> 13;
+    int       cmd          = s3->accel.cmd >> S3_CMD_TYPE_SHIFT;
     int       update       = 1;
     uint32_t  srcbase;
     uint32_t  dstbase;
@@ -8656,7 +8679,7 @@ s3_accel_start(int count, int cpu_input, uint32_t mix_dat, uint32_t cpu_data, vo
     frgd_mix = (s3->accel.frgd_mix >> 5) & 3;
     bkgd_mix = (s3->accel.bkgd_mix >> 5) & 3;
 
-    if (((s3->chip >= S3_TRIO64) || (s3->chip == S3_VISION968) || (s3->chip == S3_VISION868)) && (s3->accel.cmd & (1 << 11)))
+    if (((s3->chip >= S3_TRIO64) || (s3->chip == S3_VISION968) || (s3->chip == S3_VISION868)) && (s3->accel.cmd & S3_CMD_TYPE_3))
         cmd |= 0x08;
 
     x_mul = s3->bpp + 1;
@@ -8672,11 +8695,11 @@ s3_accel_start(int count, int cpu_input, uint32_t mix_dat, uint32_t cpu_data, vo
     else
         dstbase = 0x100000 * ((s3->accel.multifunc[0xe] >> 0) & 3);
 
-    if ((s3->accel.cmd & 0x100) && (s3_cpu_src(s3) || (s3_cpu_dest(s3))) && (!cpu_input || (s3_enable_fifo(s3) == 0)))
+    if ((s3->accel.cmd & S3_CMD_WAIT_YES) && (s3_cpu_src(s3) || (s3_cpu_dest(s3))) && (!cpu_input || (s3_enable_fifo(s3) == 0)))
         s3->force_busy = 1;
 
     if (cpu_input && s3_accel_packed4(s3) &&
-        ((((s3->accel.multifunc[0xa] & 0xc0) != 0x80) && !(s3->accel.cmd & 0x02)) ||
+        ((((s3->accel.multifunc[0xa] & 0xc0) != 0x80) && !(s3->accel.cmd & S3_CMD_PX_MD)) ||
          (((s3->accel.frgd_mix & 0x60) == 0x40) && ((s3->accel.bkgd_mix & 0x60) == 0x40)))) {
         /* Expand up to eight nibbles for the byte-oriented drawing loops. */
         cpu_dat = 0;
@@ -8693,7 +8716,7 @@ s3_accel_start(int count, int cpu_input, uint32_t mix_dat, uint32_t cpu_data, vo
     }
 
     if (cpu_input) {
-        if (((s3->accel.multifunc[0xa] & 0xc0) != 0x80) || (!(s3->accel.cmd & 0x02))) {
+        if (((s3->accel.multifunc[0xa] & 0xc0) != 0x80) || (!(s3->accel.cmd & S3_CMD_PX_MD))) {
             if ((s3->bpp == 3) && (count == 2)) {
                 if (s3->accel.dat_count) {
                     cpu_dat             = ((cpu_dat & 0xffff) << 16) | s3->accel.dat_buf;
@@ -8726,17 +8749,17 @@ s3_accel_start(int count, int cpu_input, uint32_t mix_dat, uint32_t cpu_data, vo
     } else if (s3->bpp == 1)
         compare &= 0xffff;
 
-    switch (s3->accel.cmd & 0x600) {
-        case 0x000:
+    switch (s3->accel.cmd & S3_CMD_BUS_SIZE) {
+        case S3_CMD_BUS_SIZE_8:
             mix_mask = 0x80;
             break;
-        case 0x200:
+        case S3_CMD_BUS_SIZE_16:
             mix_mask = 0x8000;
             break;
-        case 0x400:
+        case S3_CMD_BUS_SIZE_32:
             mix_mask = 0x80000000;
             break;
-        case 0x600:
+        case S3_CMD_BUS_SIZE_32_ACROSS:
             mix_mask = ((s3->chip == S3_TRIO32) || (s3->chip >= S3_TRIO64V) || (s3->chip == S3_VISION968) || (s3->chip == S3_VISION868)) ? 0x80 : 0x80000000;
             break;
 
@@ -8761,7 +8784,7 @@ s3_accel_start(int count, int cpu_input, uint32_t mix_dat, uint32_t cpu_data, vo
             if (s3->accel.ssv_state == 0)
                 break;
 
-            if (s3->accel.cmd & 0x08) { /*Radial*/
+            if (s3->accel.cmd & S3_CMD_DIR_TYP) { /*Radial*/
                 while (count-- && (s3->accel.ssv_len >= 0)) {
                     if (s3_accel_clip(s3, s3_accel_clip_x(s3, s3->accel.cx & 0xfff), s3->accel.cy & 0xfff, clip_l, clip_r, clip_t, clip_b)) {
                         switch ((mix_dat & mix_mask) ? frgd_mix : bkgd_mix) {
@@ -8803,7 +8826,7 @@ s3_accel_start(int count, int cpu_input, uint32_t mix_dat, uint32_t cpu_data, vo
                             old_dest_dat = dest_dat;
                             MIX
 
-                            if (s3->accel.ssv_draw && (s3->accel.ssv_len || !(s3->accel.cmd & 0x04))) {
+                            if (s3->accel.ssv_draw && (s3->accel.ssv_len || !(s3->accel.cmd & S3_CMD_LAST_POF))) {
                                 WRITE(dstbase + (s3->accel.cy * s3->width * x_mul) + (s3->accel.cx * x_mul), dest_dat);
                             }
                         }
@@ -8875,7 +8898,7 @@ s3_accel_start(int count, int cpu_input, uint32_t mix_dat, uint32_t cpu_data, vo
                 }
             }
 
-            if (s3->accel.cmd & 0x08) { /*Radial*/
+            if (s3->accel.cmd & S3_CMD_DIR_TYP) { /*Radial*/
                 while (count-- && (s3->accel.sy >= 0)) {
                     if (s3_accel_clip(s3, s3_accel_clip_x(s3, s3->accel.cx & 0xfff), s3->accel.cy & 0xfff, clip_l, clip_r, clip_t, clip_b)) {
                         switch ((mix_dat & mix_mask) ? frgd_mix : bkgd_mix) {
@@ -8917,7 +8940,7 @@ s3_accel_start(int count, int cpu_input, uint32_t mix_dat, uint32_t cpu_data, vo
                             old_dest_dat = dest_dat;
                             MIX
 
-                            if ((s3->accel.cmd & 0x10) && (s3->accel.sy || !(s3->accel.cmd & 0x04))) {
+                            if ((s3->accel.cmd & S3_CMD_DRAW_YES) && (s3->accel.sy || !(s3->accel.cmd & S3_CMD_LAST_POF))) {
                                 WRITE(dstbase + (s3->accel.cy * s3->width * x_mul) + (s3->accel.cx * x_mul), dest_dat);
                             }
                         }
@@ -8937,7 +8960,7 @@ s3_accel_start(int count, int cpu_input, uint32_t mix_dat, uint32_t cpu_data, vo
                         break;
                     }
 
-                    switch (s3->accel.cmd & 0xe0) {
+                    switch (s3->accel.cmd & S3_CMD_DRWG_DIR) {
                         case 0x00:
                             s3->accel.cx++;
                             break;
@@ -9026,7 +9049,7 @@ s3_accel_start(int count, int cpu_input, uint32_t mix_dat, uint32_t cpu_data, vo
                             old_dest_dat = dest_dat;
                             MIX
 
-                            if ((s3->accel.cmd & 0x10) && (s3->accel.sy || !(s3->accel.cmd & 0x04))) {
+                            if ((s3->accel.cmd & S3_CMD_DRAW_YES) && (s3->accel.sy || !(s3->accel.cmd & S3_CMD_LAST_POF))) {
                                 WRITE(dstbase + (s3->accel.cy * s3->width * x_mul) + (s3->accel.cx * x_mul), dest_dat);
                             }
                         }
@@ -9055,29 +9078,29 @@ s3_accel_start(int count, int cpu_input, uint32_t mix_dat, uint32_t cpu_data, vo
                         break;
                     }
 
-                    if (s3->accel.cmd & 0x40) {
-                        if (s3->accel.cmd & 0x80)
+                    if (s3->accel.cmd & S3_CMD_DIR_Y_MAJ) {
+                        if (s3->accel.cmd & S3_CMD_DIR_Y_POS)
                             s3->accel.cy++;
                         else
                             s3->accel.cy--;
 
                         if (s3->accel.err_term >= 0) {
                             s3->accel.err_term = (int16_t) (s3->accel.err_term + s3->accel.destx_distp);
-                            if (s3->accel.cmd & 0x20)
+                            if (s3->accel.cmd & S3_CMD_DIR_X_POS)
                                 s3->accel.cx++;
                             else
                                 s3->accel.cx--;
                         } else
                             s3->accel.err_term = (int16_t) (s3->accel.err_term + s3->accel.desty_axstp);
                     } else {
-                        if (s3->accel.cmd & 0x20)
+                        if (s3->accel.cmd & S3_CMD_DIR_X_POS)
                             s3->accel.cx++;
                         else
                             s3->accel.cx--;
 
                         if (s3->accel.err_term >= 0) {
                             s3->accel.err_term = (int16_t) (s3->accel.err_term + s3->accel.destx_distp);
-                            if (s3->accel.cmd & 0x80)
+                            if (s3->accel.cmd & S3_CMD_DIR_Y_POS)
                                 s3->accel.cy++;
                             else
                                 s3->accel.cy--;
@@ -9163,7 +9186,7 @@ s3_accel_start(int count, int cpu_input, uint32_t mix_dat, uint32_t cpu_data, vo
                             old_dest_dat = dest_dat;
                             MIX
 
-                            if (s3->accel.cmd & 0x10) {
+                            if (s3->accel.cmd & S3_CMD_DRAW_YES) {
                                 WRITE(s3->accel.dest + (s3->accel.cx * x_mul), dest_dat);
                             }
                         }
@@ -9186,7 +9209,7 @@ s3_accel_start(int count, int cpu_input, uint32_t mix_dat, uint32_t cpu_data, vo
                 else
                     cpu_dat >>= 16;
 
-                if (s3->accel.cmd & 0x20)
+                if (s3->accel.cmd & S3_CMD_DIR_X_POS)
                     s3->accel.cx++;
                 else
                     s3->accel.cx--;
@@ -9196,12 +9219,12 @@ s3_accel_start(int count, int cpu_input, uint32_t mix_dat, uint32_t cpu_data, vo
                 if (s3->accel.sx < 0) {
                     s3->accel.sx = (int16_t) (s3->accel.maj_axis_pcnt & 0xfff);
 
-                    if (s3->accel.cmd & 0x20)
+                    if (s3->accel.cmd & S3_CMD_DIR_X_POS)
                         s3->accel.cx = (int16_t) (s3->accel.cx - (s3->accel.sx + 1));
                     else
                         s3->accel.cx = (int16_t) (s3->accel.cx + (s3->accel.sx + 1));
 
-                    if (s3->accel.cmd & 0x80)
+                    if (s3->accel.cmd & S3_CMD_DIR_Y_POS)
                         s3->accel.cy++;
                     else
                         s3->accel.cy--;
@@ -9220,8 +9243,8 @@ s3_accel_start(int count, int cpu_input, uint32_t mix_dat, uint32_t cpu_data, vo
                                position one pixel past the end of the first line, in the X direction
                                of DRWG-DIR (bit 5, 1 = +X); the other bus sizes one line past the
                                last line (Trio32/64 p. 18-12, Trio64V+ p. 20-9). */
-                            if ((s3->accel.cmd & 0x600) == 0x600) {
-                                if (s3->accel.cmd & 0x20)
+                            if ((s3->accel.cmd & S3_CMD_BUS_SIZE) == S3_CMD_BUS_SIZE_32_ACROSS) {
+                                if (s3->accel.cmd & S3_CMD_DIR_X_POS)
                                     s3->accel.cur_x = (s3->accel.cur_x + s3->accel.maj_axis_pcnt + 1) & 0xfff;
                                 else
                                     s3->accel.cur_x = (s3->accel.cur_x - s3->accel.maj_axis_pcnt - 1) & 0xfff;
@@ -9249,7 +9272,7 @@ s3_accel_start(int count, int cpu_input, uint32_t mix_dat, uint32_t cpu_data, vo
 
                 polygon_setup(s3);
 
-                if ((s3->accel.cmd & 0x100) && !cpu_input)
+                if ((s3->accel.cmd & S3_CMD_WAIT_YES) && !cpu_input)
                     return; /*Wait for data from CPU*/
 
                 end_y1 = s3->accel.desty_axstp;
@@ -9302,7 +9325,7 @@ s3_accel_start(int count, int cpu_input, uint32_t mix_dat, uint32_t cpu_data, vo
                                 old_dest_dat = dest_dat;
                                 MIX
 
-                                if (s3->accel.cmd & 0x10) {
+                                if (s3->accel.cmd & S3_CMD_DRAW_YES) {
                                     WRITE(s3->accel.dest + (s3->accel.poly_x * x_mul), dest_dat);
                                 }
                             }
@@ -9351,10 +9374,10 @@ s3_accel_start(int count, int cpu_input, uint32_t mix_dat, uint32_t cpu_data, vo
                 s3->accel.dest = dstbase + (s3->accel.dy * s3->width * x_mul);
             }
 
-            if ((s3->accel.cmd & 0x100) && !cpu_input)
+            if ((s3->accel.cmd & S3_CMD_WAIT_YES) && !cpu_input)
                 return; /*Wait for data from CPU*/
 
-            if (!cpu_input && (frgd_mix == 3) && !vram_mask && !(s3->accel.multifunc[0xe] & 0x100) && ((s3->accel.cmd & 0xa0) == 0xa0) && ((s3->accel.frgd_mix & 0xf) == 7) && ((s3->accel.bkgd_mix & 0xf) == 7)) {
+            if (!cpu_input && (frgd_mix == 3) && !vram_mask && !(s3->accel.multifunc[0xe] & 0x100) && ((s3->accel.cmd & (S3_CMD_DIR_X_POS | S3_CMD_DIR_Y_POS)) == (S3_CMD_DIR_X_POS | S3_CMD_DIR_Y_POS)) && ((s3->accel.frgd_mix & 0xf) == 7) && ((s3->accel.bkgd_mix & 0xf) == 7)) {
                 s3_log("Special BitBLT.\n");
                 while (1) {
                     if (s3_accel_clip(s3, s3_accel_clip_x(s3, s3->accel.dx), s3->accel.dy, clip_l, clip_r, clip_t, clip_b)) {
@@ -9362,7 +9385,7 @@ s3_accel_start(int count, int cpu_input, uint32_t mix_dat, uint32_t cpu_data, vo
                         READ(s3->accel.dest + (s3->accel.dx * x_mul), dest_dat);
                         dest_dat = (src_dat & wrt_mask) | (dest_dat & ~wrt_mask);
 
-                        if (s3->accel.cmd & 0x10) {
+                        if (s3->accel.cmd & S3_CMD_DRAW_YES) {
                             WRITE(s3->accel.dest + (s3->accel.dx * x_mul), dest_dat);
                         }
                     }
@@ -9396,7 +9419,7 @@ s3_accel_start(int count, int cpu_input, uint32_t mix_dat, uint32_t cpu_data, vo
                 s3_log("Normal blit, srcbase=%08x, dstbase=%08x, full=%04x, wrt_mask=%08x, extmultifunc0e=%03x, frgdmixval=%02x.\n", srcbase, dstbase, s3->accel.cmd, wrt_mask, s3->accel.multifunc[0x0e] & 0x180, s3->accel.frgd_mix);
                 while (count-- && (s3->accel.sy >= 0)) {
                     if (s3_accel_clip(s3, s3_accel_clip_x(s3, s3->accel.dx), s3->accel.dy, clip_l, clip_r, clip_t, clip_b)) {
-                        if (vram_mask && (s3->accel.cmd & 0x10)) {
+                        if (vram_mask && (s3->accel.cmd & S3_CMD_DRAW_YES)) {
                             READ(s3->accel.src + (s3->accel.cx * x_mul), mix_dat);
                             mix_dat = ((mix_dat & rd_mask) == rd_mask);
                             mix_dat = mix_dat ? mix_mask : 0;
@@ -9413,7 +9436,7 @@ s3_accel_start(int count, int cpu_input, uint32_t mix_dat, uint32_t cpu_data, vo
                                 break;
                             case 3:
                                 READ(s3->accel.src + (s3->accel.cx * x_mul), src_dat);
-                                if (vram_mask && (s3->accel.cmd & 0x10))
+                                if (vram_mask && (s3->accel.cmd & S3_CMD_DRAW_YES))
                                     src_dat = ((src_dat & rd_mask) == rd_mask);
                                 break;
 
@@ -9442,7 +9465,7 @@ s3_accel_start(int count, int cpu_input, uint32_t mix_dat, uint32_t cpu_data, vo
                             old_dest_dat = dest_dat;
                             MIX
 
-                            if ((!(s3->accel.cmd & 0x10) && vram_mask) || (s3->accel.cmd & 0x10)) {
+                            if ((!(s3->accel.cmd & S3_CMD_DRAW_YES) && vram_mask) || (s3->accel.cmd & S3_CMD_DRAW_YES)) {
                                 WRITE(s3->accel.dest + (s3->accel.dx * x_mul), dest_dat);
                             }
                         }
@@ -9456,7 +9479,7 @@ s3_accel_start(int count, int cpu_input, uint32_t mix_dat, uint32_t cpu_data, vo
                     else
                         cpu_dat >>= 16;
 
-                    if (s3->accel.cmd & 0x20) {
+                    if (s3->accel.cmd & S3_CMD_DIR_X_POS) {
                         s3->accel.cx++;
                         s3->accel.dx++;
                     } else {
@@ -9468,7 +9491,7 @@ s3_accel_start(int count, int cpu_input, uint32_t mix_dat, uint32_t cpu_data, vo
                     s3->accel.sx--;
                     if (s3->accel.sx < 0) {
                         s3->accel.sx = (int16_t) (s3->accel.maj_axis_pcnt & 0xfff);
-                        if (s3->accel.cmd & 0x20) {
+                        if (s3->accel.cmd & S3_CMD_DIR_X_POS) {
                             s3->accel.cx = (int16_t) (s3->accel.cx - ((s3->accel.maj_axis_pcnt & 0xfff) + 1));
                             s3->accel.dx = (int16_t) (s3->accel.dx - ((s3->accel.maj_axis_pcnt & 0xfff) + 1));
                         } else {
@@ -9476,7 +9499,7 @@ s3_accel_start(int count, int cpu_input, uint32_t mix_dat, uint32_t cpu_data, vo
                             s3->accel.dx = (int16_t) (s3->accel.dx + ((s3->accel.maj_axis_pcnt & 0xfff) + 1));
                         }
 
-                        if (s3->accel.cmd & 0x80) {
+                        if (s3->accel.cmd & S3_CMD_DIR_Y_POS) {
                             s3->accel.cy++;
                             s3->accel.dy++;
                         } else {
@@ -9524,7 +9547,7 @@ s3_accel_start(int count, int cpu_input, uint32_t mix_dat, uint32_t cpu_data, vo
                 s3->accel.src = srcbase + s3->accel.pattern + (s3->accel.cy * s3->width * x_mul);
             }
 
-            if ((s3->accel.cmd & 0x100) && !cpu_input)
+            if ((s3->accel.cmd & S3_CMD_WAIT_YES) && !cpu_input)
                 return; /*Wait for data from CPU*/
 
             while (count-- && (s3->accel.sy >= 0)) {
@@ -9575,7 +9598,7 @@ s3_accel_start(int count, int cpu_input, uint32_t mix_dat, uint32_t cpu_data, vo
                         old_dest_dat = dest_dat;
                         MIX
 
-                        if (s3->accel.cmd & 0x10) {
+                        if (s3->accel.cmd & S3_CMD_DRAW_YES) {
                             WRITE(s3->accel.dest + (s3->accel.dx * x_mul), dest_dat);
                         }
                     }
@@ -9588,7 +9611,7 @@ s3_accel_start(int count, int cpu_input, uint32_t mix_dat, uint32_t cpu_data, vo
                 else
                     cpu_dat >>= 16;
 
-                if (s3->accel.cmd & 0x20) {
+                if (s3->accel.cmd & S3_CMD_DIR_X_POS) {
                     s3->accel.cx = (int16_t) (((s3->accel.cx + 1) & 7) | (s3->accel.cx & ~7));
                     s3->accel.dx++;
                 } else {
@@ -9598,7 +9621,7 @@ s3_accel_start(int count, int cpu_input, uint32_t mix_dat, uint32_t cpu_data, vo
                 s3->accel.dx &= 0xfff;
                 s3->accel.sx--;
                 if (s3->accel.sx < 0) {
-                    if (s3->accel.cmd & 0x20) {
+                    if (s3->accel.cmd & S3_CMD_DIR_X_POS) {
                         s3->accel.cx = (int16_t) (((s3->accel.cx - (((s3->accel.maj_axis_pcnt & 0xfff) + 1))) & 7) | (s3->accel.cx & ~7));
                         s3->accel.dx = (int16_t) (s3->accel.dx - ((s3->accel.maj_axis_pcnt & 0xfff) + 1));
                     } else {
@@ -9607,7 +9630,7 @@ s3_accel_start(int count, int cpu_input, uint32_t mix_dat, uint32_t cpu_data, vo
                     }
                     s3->accel.sx = (int16_t) (s3->accel.maj_axis_pcnt & 0xfff);
 
-                    if (s3->accel.cmd & 0x80) {
+                    if (s3->accel.cmd & S3_CMD_DIR_Y_POS) {
                         s3->accel.cy = (int16_t) (((s3->accel.cy + 1) & 7) | (s3->accel.cy & ~7));
                         s3->accel.dy++;
                     } else {
@@ -9651,7 +9674,7 @@ s3_accel_start(int count, int cpu_input, uint32_t mix_dat, uint32_t cpu_data, vo
                     s3->accel.cy = (int16_t) (s3->accel.cur_y & 0xfff);
                 }
 
-                if ((s3->accel.cmd & 0x100) && !cpu_input)
+                if ((s3->accel.cmd & S3_CMD_WAIT_YES) && !cpu_input)
                     return; /*Wait for data from CPU*/
 
                 if (s3->accel.dx > s3->accel.dy) {
@@ -9681,7 +9704,7 @@ s3_accel_start(int count, int cpu_input, uint32_t mix_dat, uint32_t cpu_data, vo
                                 old_dest_dat = dest_dat;
                                 MIX
 
-                                if (s3->accel.cmd & 0x10) {
+                                if (s3->accel.cmd & S3_CMD_DRAW_YES) {
                                     WRITE((s3->accel.cy * s3->width * x_mul) + (s3->accel.cx * x_mul), dest_dat);
                                 }
                             }
@@ -9731,7 +9754,7 @@ s3_accel_start(int count, int cpu_input, uint32_t mix_dat, uint32_t cpu_data, vo
                                 old_dest_dat = dest_dat;
                                 MIX
 
-                                if (s3->accel.cmd & 0x10) {
+                                if (s3->accel.cmd & S3_CMD_DRAW_YES) {
                                     WRITE((s3->accel.cy * s3->width * x_mul) + (s3->accel.cx * x_mul), dest_dat);
                                 }
                             }
@@ -9770,7 +9793,7 @@ s3_accel_start(int count, int cpu_input, uint32_t mix_dat, uint32_t cpu_data, vo
 
                 polygon_setup(s3);
 
-                if ((s3->accel.cmd & 0x100) && !cpu_input)
+                if ((s3->accel.cmd & S3_CMD_WAIT_YES) && !cpu_input)
                     return; /*Wait for data from CPU*/
 
                 end_y1 = s3->accel.desty_axstp;
@@ -9833,7 +9856,7 @@ s3_accel_start(int count, int cpu_input, uint32_t mix_dat, uint32_t cpu_data, vo
                                 old_dest_dat = dest_dat;
                                 MIX
 
-                                if (s3->accel.cmd & 0x10) {
+                                if (s3->accel.cmd & S3_CMD_DRAW_YES) {
                                     WRITE(s3->accel.dest + (s3->accel.poly_x * x_mul), dest_dat);
                                 }
                             }
@@ -9892,8 +9915,8 @@ s3_accel_start(int count, int cpu_input, uint32_t mix_dat, uint32_t cpu_data, vo
                 s3->accel.px = (int16_t) (s3->accel.pat_x & 0xfff);
                 s3->accel.py = (int16_t) (s3->accel.pat_y & 0xfff);
 
-                if (((s3->accel.multifunc[0xa] & 0xc0) != 0x80) || (!(s3->accel.cmd & 0x02))) {
-                    if ((s3->bpp == 2) && ((s3->accel.cmd & 0x600) == 0x400) && (s3->accel.cmd & 0x100) && ((frgd_mix == 2) || (bkgd_mix == 2))) {
+                if (((s3->accel.multifunc[0xa] & 0xc0) != 0x80) || (!(s3->accel.cmd & S3_CMD_PX_MD))) {
+                    if ((s3->bpp == 2) && ((s3->accel.cmd & S3_CMD_BUS_SIZE) == S3_CMD_BUS_SIZE_32) && (s3->accel.cmd & S3_CMD_WAIT_YES) && ((frgd_mix == 2) || (bkgd_mix == 2))) {
                         s3->is_24bpp = 1;
                         s3->accel.dx *= x_mul;
                         s3->accel.px *= x_mul;
@@ -9911,16 +9934,16 @@ s3_accel_start(int count, int cpu_input, uint32_t mix_dat, uint32_t cpu_data, vo
                 s3_log("ROPBLT=%04x, BPP=%d, PIXCntl=%04x, Misc1=%04x, PATBKGDCOL=%08x, PATFRGDCOL=%08x, COLBKGDCOL=%08x, COLFRGDCOL=%08x, SX=%d, SY=%d, PX=%d, PY=%d, DX=%d, DY=%d, CX=%d, CY=%d, FRGDSEL=%02x, BKGDSEL=%02x, RDMASK=%08x, WRTMASK=%08x, ROPMIX=%03x, pitch=%d.\n", s3->accel.cmd, s3->bpp, s3->accel.multifunc[0xa], s3->accel.multifunc[0xe], s3->accel.pat_bg_color, s3->accel.pat_fg_color, s3->accel.bkgd_color, s3->accel.frgd_color, s3->accel.sx, s3->accel.sy, s3->accel.pat_x, s3->accel.pat_y, s3->accel.dx, s3->accel.dy, s3->accel.cx, s3->accel.cy, s3->accel.frgd_mix, s3->accel.bkgd_mix, s3->accel.rd_mask, s3->accel.wrt_mask, s3->accel.ropmix, s3->width);
             }
 
-            if ((s3->accel.cmd & 0x100) && !cpu_input)
+            if ((s3->accel.cmd & S3_CMD_WAIT_YES) && !cpu_input)
                 return; /*Wait for data from CPU*/
 
             if (s3->accel.ropmix & 0x100) {
-                switch (s3->accel.cmd & 0x600) {
-                    case 0x000:
-                    case 0x600:
+                switch (s3->accel.cmd & S3_CMD_BUS_SIZE) {
+                    case S3_CMD_BUS_SIZE_8:
+                    case S3_CMD_BUS_SIZE_32_ACROSS:
                         mix_dat &= 0xff;
                         break;
-                    case 0x200:
+                    case S3_CMD_BUS_SIZE_16:
                         mix_dat &= 0xffff;
                         break;
                     default:
@@ -9928,7 +9951,7 @@ s3_accel_start(int count, int cpu_input, uint32_t mix_dat, uint32_t cpu_data, vo
                 }
 
                 if (cpu_input) {
-                    if (((s3->accel.multifunc[0xa] & 0xc0) == 0x80) || (s3->accel.cmd & 0x02)) {
+                    if (((s3->accel.multifunc[0xa] & 0xc0) == 0x80) || (s3->accel.cmd & S3_CMD_PX_MD)) {
                         if ((frgd_mix < 2) || (bkgd_mix < 2))
                             use_rop_mix = 3;
                     } else {
@@ -10074,7 +10097,7 @@ s3_accel_start(int count, int cpu_input, uint32_t mix_dat, uint32_t cpu_data, vo
                             ROPMIX
                             out = (out & wrt_mask) | (old_dest_dat & ~wrt_mask);
 
-                            if (s3->accel.cmd & 0x10) {
+                            if (s3->accel.cmd & S3_CMD_DRAW_YES) {
                                 s3_accel_write_pixel(s3, s3->accel.dest + s3->accel.dx, out & 0xff);
                             }
                         }
@@ -10083,7 +10106,7 @@ s3_accel_start(int count, int cpu_input, uint32_t mix_dat, uint32_t cpu_data, vo
                     cpu_dat >>= 8;
                     s3->accel.xy_count = (s3->accel.xy_count + 1) & 3;
 
-                    if (s3->accel.cmd & 0x20) {
+                    if (s3->accel.cmd & S3_CMD_DIR_X_POS) {
                         s3->accel.dx++;
                         s3->accel.px++;
                     } else {
@@ -10102,7 +10125,7 @@ s3_accel_start(int count, int cpu_input, uint32_t mix_dat, uint32_t cpu_data, vo
                         s3->accel.sx += 2;
                         s3->accel.xy_count = 0;
 
-                        if (s3->accel.cmd & 0x80) {
+                        if (s3->accel.cmd & S3_CMD_DIR_Y_POS) {
                             s3->accel.dy++;
                             s3->accel.py++;
                         } else {
@@ -10193,7 +10216,7 @@ s3_accel_start(int count, int cpu_input, uint32_t mix_dat, uint32_t cpu_data, vo
                         ROPMIX
                         out = (out & wrt_mask) | (old_dest_dat & ~wrt_mask);
 
-                        if (s3->accel.cmd & 0x10) {
+                        if (s3->accel.cmd & S3_CMD_DRAW_YES) {
                             WRITE(s3->accel.dest + (s3->accel.dx * x_mul), out);
                         }
                     }
@@ -10206,7 +10229,7 @@ s3_accel_start(int count, int cpu_input, uint32_t mix_dat, uint32_t cpu_data, vo
                 else
                     cpu_dat >>= 16;
 
-                if (s3->accel.cmd & 0x20) {
+                if (s3->accel.cmd & S3_CMD_DIR_X_POS) {
                     s3->accel.cx++;
                     s3->accel.dx++;
                     s3->accel.px++;
@@ -10218,7 +10241,7 @@ s3_accel_start(int count, int cpu_input, uint32_t mix_dat, uint32_t cpu_data, vo
                 s3->accel.sx--;
                 if (s3->accel.sx < 0) {
                     s3->accel.sx = (int16_t) (s3->accel.maj_axis_pcnt & 0xfff);
-                    if (s3->accel.cmd & 0x20) {
+                    if (s3->accel.cmd & S3_CMD_DIR_X_POS) {
                         s3->accel.cx = (int16_t) (s3->accel.cx - (s3->accel.sx + 1));
                         s3->accel.dx = (int16_t) (s3->accel.dx - (s3->accel.sx + 1));
                         s3->accel.px = (int16_t) (s3->accel.px - (s3->accel.sx + 1));
@@ -10228,7 +10251,7 @@ s3_accel_start(int count, int cpu_input, uint32_t mix_dat, uint32_t cpu_data, vo
                         s3->accel.px = (int16_t) (s3->accel.px + (s3->accel.sx + 1));
                     }
 
-                    if (s3->accel.cmd & 0x80) {
+                    if (s3->accel.cmd & S3_CMD_DIR_Y_POS) {
                         s3->accel.cy++;
                         s3->accel.dy++;
                         s3->accel.py++;
