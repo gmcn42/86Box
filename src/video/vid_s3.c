@@ -505,6 +505,14 @@ static s3_t             *reset_state = NULL;
 #define S3_MIX_SRC_CPU   0x40
 #define S3_MIX_SRC_SHIFT 5
 
+/* Advanced Function Control register (ADVFUNC_CNTL, 4AE8h): 86C928 p. 10-4, Vision864 and Vision964
+   p. 18-3, Trio32/64 p. 18-3, Trio64V+ p. 20-3. */
+#define S3_ADVFUNC_ENB_EHFC  (1 << 0) /* Enhanced functions */
+#define S3_ADVFUNC_SCRN_SIZE (1 << 2) /* ENH PL, the pixel length, on the Vision864/964 and later */
+#define S3_ADVFUNC_LA        (1 << 4) /* Linear addressing, like CR58 bit 4 */
+#define S3_ADVFUNC_MIO       (1 << 5) /* MMIO, like CR53 bit 4 (86C928) */
+#define S3_ADVFUNC_WP        (1 << 6) /* Write posting into the FIFO (86C928) */
+
 static void s3_updatemapping(s3_t *s3);
 
 static void     s3_accel_write(uint32_t addr, uint8_t val, void *priv);
@@ -658,7 +666,7 @@ static __inline int
 s3_accel_packed4(const s3_t *s3)
 {
     return !s3->color_16bit && (s3->svga.crtc[0x31] & 0x08) &&
-           (s3->accel.advfunc_cntl & 0x01) && !(s3->svga.crtc[0x3a] & 0x10);
+           (s3->accel.advfunc_cntl & S3_ADVFUNC_ENB_EHFC) && !(s3->svga.crtc[0x3a] & 0x10);
 }
 
 static __inline uint32_t
@@ -780,7 +788,7 @@ s3_enable_fifo(s3_t *s3)
     if ((s3->chip == S3_TRIO32) || (s3->chip == S3_TRIO64) || (s3->chip == S3_TRIO64V) || (s3->chip == S3_TRIO64V2) || (s3->chip == S3_VISION864) || (s3->chip == S3_VISION964) || (s3->chip == S3_VISION968) || (s3->chip == S3_VISION868))
         return 1; /* FIFO always enabled on these chips. */
 
-    return !!((svga->crtc[0x40] & 0x08) || (s3->accel.advfunc_cntl & 0x40));
+    return !!((svga->crtc[0x40] & 0x08) || (s3->accel.advfunc_cntl & S3_ADVFUNC_WP));
 }
 
 static void
@@ -3641,7 +3649,7 @@ s3_in(uint16_t addr, void *priv)
         case 0x2e8:
             temp = 0;
             if (svga->vc == svga->dispend) {
-                if (s3->accel.advfunc_cntl & 0x04)
+                if (s3->accel.advfunc_cntl & S3_ADVFUNC_SCRN_SIZE)
                     temp |= 0x02;
             }
             return temp;
@@ -4077,9 +4085,9 @@ s3_recalctimings(svga_t *svga)
             svga->split |= 0x400;
 
         svga->split++;
-        if (s3->accel.advfunc_cntl & 0x01)
+        if (s3->accel.advfunc_cntl & S3_ADVFUNC_ENB_EHFC)
             svga->split = 0x7fff;
-        s3_log("SPLIT=%d, crtc5e bit 6=%02x, advfunccntl bit 0=%x.\n", svga->split, svga->crtc[0x5e] & 0x40, s3->accel.advfunc_cntl & 0x01);
+        s3_log("SPLIT=%d, crtc5e bit 6=%02x, advfunccntl bit 0=%x.\n", svga->split, svga->crtc[0x5e] & 0x40, s3->accel.advfunc_cntl & S3_ADVFUNC_ENB_EHFC);
 
         if (svga->crtc[0x51] & 0x30)
             svga->rowoffset |= (svga->crtc[0x51] & 0x30) << 4;
@@ -4160,7 +4168,7 @@ s3_recalctimings(svga_t *svga)
                 break;
             case 0x80:
                 /*For later chips, bit 2 of port 0x4ae8 means 1600x1200x4bpp if the original width is 800 (per Vision864 manual).*/
-                s3->width = ((s3->chip > S3_86C805I) && (s3->accel.advfunc_cntl & 0x04) && !enhanced_8bpp_modes) ? 1600 : 800;
+                s3->width = ((s3->chip > S3_86C805I) && (s3->accel.advfunc_cntl & S3_ADVFUNC_SCRN_SIZE) && !enhanced_8bpp_modes) ? 1600 : 800;
                 break;
             case 0x81:
                 s3->width = 1600;
@@ -4228,7 +4236,7 @@ s3_recalctimings(svga_t *svga)
     if (enhanced_8bpp_modes) {
         s3_log("BPP=%d, pitch=%d, width=%02x, double?=%x, 16bit?=%d, highres?=%d, "
                "attr=%02x, hdisp=%d, dotsperclock=%x, clksel=%x, clockmultiplier=%d, multiplexingrate=%d, mapenable=%x, ramdac type=%d, clksel=%d.\n", svga->bpp, s3->width, svga->crtc[0x50],
-               svga->crtc[0x31] & 0x02, s3->color_16bit, s3->accel.advfunc_cntl & 0x04,
+               svga->crtc[0x31] & 0x02, s3->color_16bit, s3->accel.advfunc_cntl & S3_ADVFUNC_SCRN_SIZE,
                svga->attrregs[0x10] & 0x40, svga->hdisp, svga->dots_per_clock, clk_sel, svga->clock_multiplier, svga->multiplexing_rate, svga->mapping.enable, s3->ramdac_type, clk_sel);
         switch (svga->bpp) {
             case 8:
@@ -4922,7 +4930,7 @@ s3_recalctimings(svga_t *svga)
                             case SC1502X: /*SC15025 RAMDAC*/
                                 if (svga->getclock == icd2061_getclock) { /*ICD2061 clock chip*/
                                     s3_log("32bpp 928 ISA VL SC1502X double=%02x, highres=%02x, dotperclock=%d, clksel=%d, pitch=%d, hdisp=%d, clock=%02x.\n",
-                                            svga->crtc[0x31] & 0x02, s3->accel.advfunc_cntl & 0x04, svga->dots_per_clock, clk_sel, s3->width, svga->hdisp, svga->crtc[0x67] >> 4);
+                                            svga->crtc[0x31] & 0x02, s3->accel.advfunc_cntl & S3_ADVFUNC_SCRN_SIZE, svga->dots_per_clock, clk_sel, s3->width, svga->hdisp, svga->crtc[0x67] >> 4);
                                     if (svga->crtc[0x31] & 0x02) {
                                         if (svga->dots_per_clock == 16) {
                                             svga->hdisp >>= 2;
@@ -5045,8 +5053,8 @@ s3_recalctimings(svga_t *svga)
                 svga->vblankstart = svga->dispend; /*Applies only to Enhanced modes*/
 
             /* On 911/924, ENH MAP also serves planar VGA modes; 4AE8 bit 0 selects the accelerator display. */
-            s3_log("Advanced Cntl=%02x.\n", s3->accel.advfunc_cntl & 0x01);
-            if (s3->accel.advfunc_cntl & 0x01)
+            s3_log("Advanced Cntl=%02x.\n", s3->accel.advfunc_cntl & S3_ADVFUNC_ENB_EHFC);
+            if (s3->accel.advfunc_cntl & S3_ADVFUNC_ENB_EHFC)
                 svga->render = svga_render_8bpp_highres;
             else if (svga->render == svga_render_4bpp_highres)
                 svga->render = s3_render_4bpp_highres;
@@ -5149,7 +5157,7 @@ s3_trio64v_recalctimings(svga_t *svga)
             s3->width = 640;
             break;
         case 0x80:
-            s3->width = (s3->accel.advfunc_cntl & 4) ? 1600 : 800;
+            s3->width = (s3->accel.advfunc_cntl & S3_ADVFUNC_SCRN_SIZE) ? 1600 : 800;
             break;
         case 0x81:
             s3->width = 1600;
@@ -5376,7 +5384,7 @@ s3_updatemapping(s3_t *s3)
                 s3->linear_base &= 0x00ffffff;
         }
 
-        if ((svga->crtc[0x58] & 0x10) || (s3->accel.advfunc_cntl & 0x10)) {
+        if ((svga->crtc[0x58] & 0x10) || (s3->accel.advfunc_cntl & S3_ADVFUNC_LA)) {
             /*Linear framebuffer*/
             mem_mapping_disable(&svga->mapping);
 
@@ -5409,7 +5417,7 @@ s3_updatemapping(s3_t *s3)
                     break;
             }
             s3->linear_base &= ~(s3->linear_size - 1);
-            s3_log("First LinearBase update=%x, size=%x, mmio1=%02x, mmio2=%02x, mapenable=%x.\n", s3->linear_base, s3->linear_size, svga->crtc[0x53] & 0x10, s3->accel.advfunc_cntl & 0x20, svga->mapping.enable);
+            s3_log("First LinearBase update=%x, size=%x, mmio1=%02x, mmio2=%02x, mapenable=%x.\n", s3->linear_base, s3->linear_size, svga->crtc[0x53] & 0x10, s3->accel.advfunc_cntl & S3_ADVFUNC_MIO, svga->mapping.enable);
             if ((s3->linear_base == 0xa0000) || (s3->linear_size == 0x10000)) {
                 mem_mapping_disable(&s3->linear_mapping);
                 if (!(svga->crtc[0x53] & 0x10)) {
@@ -5438,7 +5446,7 @@ s3_updatemapping(s3_t *s3)
 
         /* Memory mapped I/O. */
         s3_log("CRTC53=%02x, SEQREG9=%02x.\n", svga->crtc[0x53] & 0x18, svga->seqregs[9] & 0x80);
-        if ((svga->crtc[0x53] & 0x10) || (s3->accel.advfunc_cntl & 0x20)) {
+        if ((svga->crtc[0x53] & 0x10) || (s3->accel.advfunc_cntl & S3_ADVFUNC_MIO)) {
             mem_mapping_disable(&svga->mapping);
             if (s3->chip >= S3_TRIO64V) {
                 if (svga->crtc[0x53] & 0x20)
