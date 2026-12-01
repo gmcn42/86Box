@@ -498,6 +498,13 @@ static s3_t             *reset_state = NULL;
 #define S3_MULT_MISC_ENB_CMP  (1 << 8) /* Colour compare */
 #define S3_MULT_MISC_CMR_32B  (1 << 9) /* 32-bit command registers: Vision864/964 and later */
 
+/* Mix registers (BKGD_MIX, B6E8h; FRGD_MIX, BAE8h): 86C928 p. 10-14, Vision864 and Vision964 p. 18-13,
+   Trio32/64 p. 18-18, Trio64V+ p. 20-13. */
+#define S3_MIX_TYPE      0x0f
+#define S3_MIX_SRC       0x60 /* CLR-SRC: 0 BKGD_COLOR, 1 FRGD_COLOR, 2 CPU data, 3 display memory */
+#define S3_MIX_SRC_CPU   0x40
+#define S3_MIX_SRC_SHIFT 5
+
 static void s3_updatemapping(s3_t *s3);
 
 static void     s3_accel_write(uint32_t addr, uint8_t val, void *priv);
@@ -788,7 +795,7 @@ s3_accel_out_pixtrans_w(s3_t *s3, uint16_t val)
         switch (s3->accel.cmd & S3_CMD_BUS_SIZE) {
             case S3_CMD_BUS_SIZE_8:
                 if (((s3->accel.multifunc[S3_MF_PIX_CNTL] & S3_PIX_CNTL_SRC) == S3_PIX_CNTL_SRC_CPU) || (s3->accel.cmd & S3_CMD_PX_MD)) {
-                    if (((s3->accel.frgd_mix & 0x60) != 0x40) || ((s3->accel.bkgd_mix & 0x60) != 0x40)) {
+                    if (((s3->accel.frgd_mix & S3_MIX_SRC) != S3_MIX_SRC_CPU) || ((s3->accel.bkgd_mix & S3_MIX_SRC) != S3_MIX_SRC_CPU)) {
                         if (s3->accel.cmd & S3_CMD_BYTE_SWP)
                             val = (val >> 8) | (val << 8);
 
@@ -800,7 +807,7 @@ s3_accel_out_pixtrans_w(s3_t *s3, uint16_t val)
                 break;
             case S3_CMD_BUS_SIZE_16:
                 if (((s3->accel.multifunc[S3_MF_PIX_CNTL] & S3_PIX_CNTL_SRC) == S3_PIX_CNTL_SRC_CPU) || (s3->accel.cmd & S3_CMD_PX_MD)) {
-                    if (((s3->accel.frgd_mix & 0x60) != 0x40) || ((s3->accel.bkgd_mix & 0x60) != 0x40)) {
+                    if (((s3->accel.frgd_mix & S3_MIX_SRC) != S3_MIX_SRC_CPU) || ((s3->accel.bkgd_mix & S3_MIX_SRC) != S3_MIX_SRC_CPU)) {
                         if (s3->accel.cmd & S3_CMD_BYTE_SWP)
                             val = (val >> 8) | (val << 8);
 
@@ -812,7 +819,7 @@ s3_accel_out_pixtrans_w(s3_t *s3, uint16_t val)
                 break;
             case S3_CMD_BUS_SIZE_32:
                 if (((s3->accel.multifunc[S3_MF_PIX_CNTL] & S3_PIX_CNTL_SRC) == S3_PIX_CNTL_SRC_CPU) || (s3->accel.cmd & S3_CMD_PX_MD)) {
-                    if (((s3->accel.frgd_mix & 0x60) != 0x40) || ((s3->accel.bkgd_mix & 0x60) != 0x40)) {
+                    if (((s3->accel.frgd_mix & S3_MIX_SRC) != S3_MIX_SRC_CPU) || ((s3->accel.bkgd_mix & S3_MIX_SRC) != S3_MIX_SRC_CPU)) {
                         if (s3->accel.cmd & S3_CMD_BYTE_SWP)
                             val = (val >> 8) | (val << 8);
 
@@ -828,7 +835,7 @@ s3_accel_out_pixtrans_w(s3_t *s3, uint16_t val)
             case S3_CMD_BUS_SIZE_32_ACROSS:
                 if (s3->chip == S3_TRIO32 || s3->chip == S3_VISION968 || s3->chip == S3_VISION868 || s3->chip >= S3_TRIO64V) {
                     if (((s3->accel.multifunc[S3_MF_PIX_CNTL] & S3_PIX_CNTL_SRC) == S3_PIX_CNTL_SRC_CPU) || (s3->accel.cmd & S3_CMD_PX_MD)) {
-                        if (((s3->accel.frgd_mix & 0x60) != 0x40) || ((s3->accel.bkgd_mix & 0x60) != 0x40)) {
+                        if (((s3->accel.frgd_mix & S3_MIX_SRC) != S3_MIX_SRC_CPU) || ((s3->accel.bkgd_mix & S3_MIX_SRC) != S3_MIX_SRC_CPU)) {
                             if (s3->accel.cmd & S3_CMD_BYTE_SWP)
                                 val = (val >> 8) | (val << 8);
                             s3->accel_start(8, 1, (val >> 8) & 0xff, 0, s3);
@@ -851,7 +858,7 @@ s3_accel_out_pixtrans_l(s3_t *s3, uint32_t val)
         switch (s3->accel.cmd & S3_CMD_BUS_SIZE) {
             case S3_CMD_BUS_SIZE_8:
                 if (((s3->accel.multifunc[S3_MF_PIX_CNTL] & S3_PIX_CNTL_SRC) == S3_PIX_CNTL_SRC_CPU) || (s3->accel.cmd & S3_CMD_PX_MD)) {
-                    if (((s3->accel.frgd_mix & 0x60) != 0x40) || ((s3->accel.bkgd_mix & 0x60) != 0x40)) {
+                    if (((s3->accel.frgd_mix & S3_MIX_SRC) != S3_MIX_SRC_CPU) || ((s3->accel.bkgd_mix & S3_MIX_SRC) != S3_MIX_SRC_CPU)) {
                         if (s3->accel.cmd & S3_CMD_BYTE_SWP)
                             val = ((val & 0xff00ff00) >> 8) | ((val & 0x00ff00ff) << 8);
 
@@ -868,7 +875,7 @@ s3_accel_out_pixtrans_l(s3_t *s3, uint32_t val)
                 break;
             case S3_CMD_BUS_SIZE_16:
                 if (((s3->accel.multifunc[S3_MF_PIX_CNTL] & S3_PIX_CNTL_SRC) == S3_PIX_CNTL_SRC_CPU) || (s3->accel.cmd & S3_CMD_PX_MD)) {
-                    if (((s3->accel.frgd_mix & 0x60) != 0x40) || ((s3->accel.bkgd_mix & 0x60) != 0x40)) {
+                    if (((s3->accel.frgd_mix & S3_MIX_SRC) != S3_MIX_SRC_CPU) || ((s3->accel.bkgd_mix & S3_MIX_SRC) != S3_MIX_SRC_CPU)) {
                         if (s3->accel.cmd & S3_CMD_BYTE_SWP)
                             val = ((val & 0xff00ff00) >> 8) | ((val & 0x00ff00ff) << 8);
 
@@ -885,7 +892,7 @@ s3_accel_out_pixtrans_l(s3_t *s3, uint32_t val)
                 break;
             case S3_CMD_BUS_SIZE_32:
                 if (((s3->accel.multifunc[S3_MF_PIX_CNTL] & S3_PIX_CNTL_SRC) == S3_PIX_CNTL_SRC_CPU) || (s3->accel.cmd & S3_CMD_PX_MD)) {
-                    if (((s3->accel.frgd_mix & 0x60) != 0x40) || ((s3->accel.bkgd_mix & 0x60) != 0x40)) {
+                    if (((s3->accel.frgd_mix & S3_MIX_SRC) != S3_MIX_SRC_CPU) || ((s3->accel.bkgd_mix & S3_MIX_SRC) != S3_MIX_SRC_CPU)) {
                         if (s3->accel.cmd & S3_CMD_BYTE_SWP)
                             val = ((val & 0xff000000) >> 24) | ((val & 0x00ff0000) >> 8) | ((val & 0x0000ff00) << 8) | ((val & 0x000000ff) << 24);
 
@@ -898,7 +905,7 @@ s3_accel_out_pixtrans_l(s3_t *s3, uint32_t val)
             case S3_CMD_BUS_SIZE_32_ACROSS:
                 if ((s3->chip == S3_TRIO32) || (s3->chip == S3_VISION968) || (s3->chip == S3_VISION868) || (s3->chip >= S3_TRIO64V)) {
                     if (((s3->accel.multifunc[S3_MF_PIX_CNTL] & S3_PIX_CNTL_SRC) == S3_PIX_CNTL_SRC_CPU) || (s3->accel.cmd & S3_CMD_PX_MD)) {
-                        if (((s3->accel.frgd_mix & 0x60) != 0x40) || ((s3->accel.bkgd_mix & 0x60) != 0x40)) {
+                        if (((s3->accel.frgd_mix & S3_MIX_SRC) != S3_MIX_SRC_CPU) || ((s3->accel.bkgd_mix & S3_MIX_SRC) != S3_MIX_SRC_CPU)) {
                             if (s3->accel.cmd & S3_CMD_BYTE_SWP)
                                 val = ((val & 0xff000000) >> 24) | ((val & 0x00ff0000) >> 8) | ((val & 0x0000ff00) << 8) | ((val & 0x000000ff) << 24);
 
@@ -1475,7 +1482,7 @@ s3_accel_out_fifo(s3_t *s3, uint16_t port, uint8_t val)
                     switch (s3->accel.cmd & S3_CMD_BUS_SIZE) {
                         case S3_CMD_BUS_SIZE_8:
                             if (((s3->accel.multifunc[S3_MF_PIX_CNTL] & S3_PIX_CNTL_SRC) == S3_PIX_CNTL_SRC_CPU) || (s3->accel.cmd & S3_CMD_PX_MD)) {
-                                if (((s3->accel.frgd_mix & 0x60) != 0x40) || ((s3->accel.bkgd_mix & 0x60) != 0x40))
+                                if (((s3->accel.frgd_mix & S3_MIX_SRC) != S3_MIX_SRC_CPU) || ((s3->accel.bkgd_mix & S3_MIX_SRC) != S3_MIX_SRC_CPU))
                                     s3->accel_start(8, 1, s3->accel.pix_trans[0], 0, s3);
                                 else
                                     s3->accel_start(1, 1, 0xffffffff, s3->accel.pix_trans[0], s3);
@@ -1530,8 +1537,8 @@ s3_accel_out_fifo(s3_t *s3, uint16_t port, uint8_t val)
                     switch (s3->accel.cmd & S3_CMD_BUS_SIZE) {
                         case S3_CMD_BUS_SIZE_8:
                             if (((s3->accel.multifunc[S3_MF_PIX_CNTL] & S3_PIX_CNTL_SRC) == S3_PIX_CNTL_SRC_CPU) || (s3->accel.cmd & S3_CMD_PX_MD)) {
-                                if (((s3->accel.frgd_mix & 0x60) != 0x40) ||
-                                    ((s3->accel.bkgd_mix & 0x60) != 0x40))
+                                if (((s3->accel.frgd_mix & S3_MIX_SRC) != S3_MIX_SRC_CPU) ||
+                                    ((s3->accel.bkgd_mix & S3_MIX_SRC) != S3_MIX_SRC_CPU))
                                     s3->accel_start(8, 1, s3->accel.pix_trans[0] |
                                                     (s3->accel.pix_trans[1] << 8), 0, s3);
                                 else
@@ -1543,8 +1550,8 @@ s3_accel_out_fifo(s3_t *s3, uint16_t port, uint8_t val)
                             break;
                         case S3_CMD_BUS_SIZE_16:
                             if (((s3->accel.multifunc[S3_MF_PIX_CNTL] & S3_PIX_CNTL_SRC) == S3_PIX_CNTL_SRC_CPU) || (s3->accel.cmd & S3_CMD_PX_MD)) {
-                                if (((s3->accel.frgd_mix & 0x60) != 0x40) ||
-                                    ((s3->accel.bkgd_mix & 0x60) != 0x40)) {
+                                if (((s3->accel.frgd_mix & S3_MIX_SRC) != S3_MIX_SRC_CPU) ||
+                                    ((s3->accel.bkgd_mix & S3_MIX_SRC) != S3_MIX_SRC_CPU)) {
                                     if (s3->accel.cmd & S3_CMD_BYTE_SWP)
                                         s3->accel_start(16, 1, s3->accel.pix_trans[1] |
                                                         (s3->accel.pix_trans[0] << 8), 0, s3);
@@ -1571,7 +1578,7 @@ s3_accel_out_fifo(s3_t *s3, uint16_t port, uint8_t val)
                         case S3_CMD_BUS_SIZE_32:
                             if (svga->crtc[0x53] & 0x08) {
                                 if (((s3->accel.multifunc[S3_MF_PIX_CNTL] & S3_PIX_CNTL_SRC) == S3_PIX_CNTL_SRC_CPU) || (s3->accel.cmd & S3_CMD_PX_MD)) {
-                                    if (((s3->accel.frgd_mix & 0x60) != 0x40) || ((s3->accel.bkgd_mix & 0x60) != 0x40))
+                                    if (((s3->accel.frgd_mix & S3_MIX_SRC) != S3_MIX_SRC_CPU) || ((s3->accel.bkgd_mix & S3_MIX_SRC) != S3_MIX_SRC_CPU))
                                         s3->accel_start(32, 1, s3->accel.pix_trans[0] | (s3->accel.pix_trans[1] << 8), 0, s3);
                                     else
                                         s3->accel_start(4, 1, 0xffffffff, s3->accel.pix_trans[0] | (s3->accel.pix_trans[1] << 8), s3);
@@ -1582,7 +1589,7 @@ s3_accel_out_fifo(s3_t *s3, uint16_t port, uint8_t val)
                         case S3_CMD_BUS_SIZE_32_ACROSS:
                             if (s3->chip == S3_TRIO32 || s3->chip == S3_VISION968 || s3->chip == S3_VISION868 || s3->chip >= S3_TRIO64V) {
                                 if (((s3->accel.multifunc[S3_MF_PIX_CNTL] & S3_PIX_CNTL_SRC) == S3_PIX_CNTL_SRC_CPU) || (s3->accel.cmd & S3_CMD_PX_MD)) {
-                                    if (((s3->accel.frgd_mix & 0x60) != 0x40) || ((s3->accel.bkgd_mix & 0x60) != 0x40)) {
+                                    if (((s3->accel.frgd_mix & S3_MIX_SRC) != S3_MIX_SRC_CPU) || ((s3->accel.bkgd_mix & S3_MIX_SRC) != S3_MIX_SRC_CPU)) {
                                         s3->accel_start(8, 1, s3->accel.pix_trans[1], 0, s3);
                                         s3->accel_start(8, 1, s3->accel.pix_trans[0], 0, s3);
                                     }
@@ -1815,7 +1822,7 @@ s3_accel_out_fifo(s3_t *s3, uint16_t port, uint8_t val)
                 switch (s3->accel.cmd & S3_CMD_BUS_SIZE) {
                     case S3_CMD_BUS_SIZE_8:
                         if (((s3->accel.multifunc[S3_MF_PIX_CNTL] & S3_PIX_CNTL_SRC) == S3_PIX_CNTL_SRC_CPU) || (s3->accel.cmd & S3_CMD_PX_MD)) {
-                            if (((s3->accel.frgd_mix & 0x60) != 0x40) || ((s3->accel.bkgd_mix & 0x60) != 0x40))
+                            if (((s3->accel.frgd_mix & S3_MIX_SRC) != S3_MIX_SRC_CPU) || ((s3->accel.bkgd_mix & S3_MIX_SRC) != S3_MIX_SRC_CPU))
                                 s3->accel_start(8, 1, s3->accel.pix_trans[0], 0, s3);
                             else
                                 s3->accel_start(1, 1, 0xffffffff, s3->accel.pix_trans[0], s3);
@@ -1840,8 +1847,8 @@ s3_accel_out_fifo(s3_t *s3, uint16_t port, uint8_t val)
                 switch (s3->accel.cmd & S3_CMD_BUS_SIZE) {
                     case S3_CMD_BUS_SIZE_8:
                         if (((s3->accel.multifunc[S3_MF_PIX_CNTL] & S3_PIX_CNTL_SRC) == S3_PIX_CNTL_SRC_CPU) || (s3->accel.cmd & S3_CMD_PX_MD)) {
-                            if (((s3->accel.frgd_mix & 0x60) != 0x40) ||
-                                ((s3->accel.bkgd_mix & 0x60) != 0x40))
+                            if (((s3->accel.frgd_mix & S3_MIX_SRC) != S3_MIX_SRC_CPU) ||
+                                ((s3->accel.bkgd_mix & S3_MIX_SRC) != S3_MIX_SRC_CPU))
                                 s3->accel_start(8, 1, s3->accel.pix_trans[0] |
                                                 (s3->accel.pix_trans[1] << 8), 0, s3);
                             else
@@ -1853,8 +1860,8 @@ s3_accel_out_fifo(s3_t *s3, uint16_t port, uint8_t val)
                         break;
                     case S3_CMD_BUS_SIZE_16:
                         if (((s3->accel.multifunc[S3_MF_PIX_CNTL] & S3_PIX_CNTL_SRC) == S3_PIX_CNTL_SRC_CPU) || (s3->accel.cmd & S3_CMD_PX_MD)) {
-                            if (((s3->accel.frgd_mix & 0x60) != 0x40) ||
-                                ((s3->accel.bkgd_mix & 0x60) != 0x40)) {
+                            if (((s3->accel.frgd_mix & S3_MIX_SRC) != S3_MIX_SRC_CPU) ||
+                                ((s3->accel.bkgd_mix & S3_MIX_SRC) != S3_MIX_SRC_CPU)) {
                                 if (s3->accel.cmd & S3_CMD_BYTE_SWP)
                                     s3->accel_start(16, 1, s3->accel.pix_trans[1] |
                                                     (s3->accel.pix_trans[0] << 8), 0, s3);
@@ -1881,7 +1888,7 @@ s3_accel_out_fifo(s3_t *s3, uint16_t port, uint8_t val)
                     case S3_CMD_BUS_SIZE_32:
                         if (svga->crtc[0x53] & 0x08) {
                             if (((s3->accel.multifunc[S3_MF_PIX_CNTL] & S3_PIX_CNTL_SRC) == S3_PIX_CNTL_SRC_CPU) || (s3->accel.cmd & S3_CMD_PX_MD)) {
-                                if (((s3->accel.frgd_mix & 0x60) != 0x40) || ((s3->accel.bkgd_mix & 0x60) != 0x40))
+                                if (((s3->accel.frgd_mix & S3_MIX_SRC) != S3_MIX_SRC_CPU) || ((s3->accel.bkgd_mix & S3_MIX_SRC) != S3_MIX_SRC_CPU))
                                     s3->accel_start(32, 1, s3->accel.pix_trans[0] | (s3->accel.pix_trans[1] << 8), 0, s3);
                                 else
                                     s3->accel_start(4, 1, 0xffffffff, s3->accel.pix_trans[0] | (s3->accel.pix_trans[1] << 8), s3);
@@ -1892,7 +1899,7 @@ s3_accel_out_fifo(s3_t *s3, uint16_t port, uint8_t val)
                     case S3_CMD_BUS_SIZE_32_ACROSS:
                         if (s3->chip == S3_TRIO32 || s3->chip == S3_VISION968 || s3->chip == S3_VISION868 || s3->chip >= S3_TRIO64V) {
                             if (((s3->accel.multifunc[S3_MF_PIX_CNTL] & S3_PIX_CNTL_SRC) == S3_PIX_CNTL_SRC_CPU) || (s3->accel.cmd & S3_CMD_PX_MD)) {
-                                if (((s3->accel.frgd_mix & 0x60) != 0x40) || ((s3->accel.bkgd_mix & 0x60) != 0x40)) {
+                                if (((s3->accel.frgd_mix & S3_MIX_SRC) != S3_MIX_SRC_CPU) || ((s3->accel.bkgd_mix & S3_MIX_SRC) != S3_MIX_SRC_CPU)) {
                                     s3->accel_start(8, 1, s3->accel.pix_trans[1], 0, s3);
                                     s3->accel_start(8, 1, s3->accel.pix_trans[0], 0, s3);
                                 }
@@ -1921,7 +1928,7 @@ s3_accel_out_fifo(s3_t *s3, uint16_t port, uint8_t val)
                 switch (s3->accel.cmd & S3_CMD_BUS_SIZE) {
                     case S3_CMD_BUS_SIZE_8:
                         if (((s3->accel.multifunc[S3_MF_PIX_CNTL] & S3_PIX_CNTL_SRC) == S3_PIX_CNTL_SRC_CPU) || (s3->accel.cmd & S3_CMD_PX_MD)) {
-                            if (((s3->accel.frgd_mix & 0x60) != 0x40) || ((s3->accel.bkgd_mix & 0x60) != 0x40))
+                            if (((s3->accel.frgd_mix & S3_MIX_SRC) != S3_MIX_SRC_CPU) || ((s3->accel.bkgd_mix & S3_MIX_SRC) != S3_MIX_SRC_CPU))
                                 s3->accel_start(8, 1, s3->accel.pix_trans[0] | (s3->accel.pix_trans[1] << 8) | (s3->accel.pix_trans[2] << 16) | (s3->accel.pix_trans[3] << 24), 0, s3);
                             else
                                 s3->accel_start(1, 1, 0xffffffff, s3->accel.pix_trans[0] | (s3->accel.pix_trans[1] << 8) | (s3->accel.pix_trans[2] << 16) | (s3->accel.pix_trans[3] << 24), s3);
@@ -1930,7 +1937,7 @@ s3_accel_out_fifo(s3_t *s3, uint16_t port, uint8_t val)
                         break;
                     case S3_CMD_BUS_SIZE_16:
                         if (((s3->accel.multifunc[S3_MF_PIX_CNTL] & S3_PIX_CNTL_SRC) == S3_PIX_CNTL_SRC_CPU) || (s3->accel.cmd & S3_CMD_PX_MD)) {
-                            if (((s3->accel.frgd_mix & 0x60) != 0x40) || ((s3->accel.bkgd_mix & 0x60) != 0x40)) {
+                            if (((s3->accel.frgd_mix & S3_MIX_SRC) != S3_MIX_SRC_CPU) || ((s3->accel.bkgd_mix & S3_MIX_SRC) != S3_MIX_SRC_CPU)) {
                                 if (s3->accel.cmd & S3_CMD_BYTE_SWP)
                                     s3->accel_start(16, 1, s3->accel.pix_trans[3] | (s3->accel.pix_trans[2] << 8) | (s3->accel.pix_trans[1] << 16) | (s3->accel.pix_trans[0] << 24), 0, s3);
                                 else
@@ -1950,7 +1957,7 @@ s3_accel_out_fifo(s3_t *s3, uint16_t port, uint8_t val)
                         break;
                     case S3_CMD_BUS_SIZE_32:
                         if (((s3->accel.multifunc[S3_MF_PIX_CNTL] & S3_PIX_CNTL_SRC) == S3_PIX_CNTL_SRC_CPU) || (s3->accel.cmd & S3_CMD_PX_MD)) {
-                            if (((s3->accel.frgd_mix & 0x60) != 0x40) || ((s3->accel.bkgd_mix & 0x60) != 0x40))
+                            if (((s3->accel.frgd_mix & S3_MIX_SRC) != S3_MIX_SRC_CPU) || ((s3->accel.bkgd_mix & S3_MIX_SRC) != S3_MIX_SRC_CPU))
                                 s3->accel_start(32, 1, s3->accel.pix_trans[0] | (s3->accel.pix_trans[1] << 8) | (s3->accel.pix_trans[2] << 16) | (s3->accel.pix_trans[3] << 24), 0, s3);
                             else
                                 s3->accel_start(4, 1, 0xffffffff, s3->accel.pix_trans[0] | (s3->accel.pix_trans[1] << 8) | (s3->accel.pix_trans[2] << 16) | (s3->accel.pix_trans[3] << 24), s3);
@@ -1960,7 +1967,7 @@ s3_accel_out_fifo(s3_t *s3, uint16_t port, uint8_t val)
                     case S3_CMD_BUS_SIZE_32_ACROSS:
                         if (s3->chip == S3_TRIO32 || s3->chip == S3_VISION968 || s3->chip == S3_VISION868 || s3->chip >= S3_TRIO64V) {
                             if (((s3->accel.multifunc[S3_MF_PIX_CNTL] & S3_PIX_CNTL_SRC) == S3_PIX_CNTL_SRC_CPU) || (s3->accel.cmd & S3_CMD_PX_MD)) {
-                                if (((s3->accel.frgd_mix & 0x60) != 0x40) || ((s3->accel.bkgd_mix & 0x60) != 0x40)) {
+                                if (((s3->accel.frgd_mix & S3_MIX_SRC) != S3_MIX_SRC_CPU) || ((s3->accel.bkgd_mix & S3_MIX_SRC) != S3_MIX_SRC_CPU)) {
                                     s3->accel_start(8, 1, s3->accel.pix_trans[3], 0, s3);
                                     s3->accel_start(8, 1, s3->accel.pix_trans[2], 0, s3);
                                     s3->accel_start(8, 1, s3->accel.pix_trans[1], 0, s3);
@@ -2245,7 +2252,7 @@ s3_accel_write_fifo(s3_t *s3, uint32_t addr, uint8_t val)
         if ((addr & 0x1ffff) < 0x8000) {
             if (s3->accel.cmd & S3_CMD_WAIT_YES) {
                 if (((s3->accel.multifunc[S3_MF_PIX_CNTL] & S3_PIX_CNTL_SRC) == S3_PIX_CNTL_SRC_CPU) || (s3->accel.cmd & S3_CMD_PX_MD)) {
-                    if (((s3->accel.frgd_mix & 0x60) != 0x40) || ((s3->accel.bkgd_mix & 0x60) != 0x40))
+                    if (((s3->accel.frgd_mix & S3_MIX_SRC) != S3_MIX_SRC_CPU) || ((s3->accel.bkgd_mix & S3_MIX_SRC) != S3_MIX_SRC_CPU))
                         s3->accel_start(8, 1, val | (val << 8) | (val << 16) | (val << 24), 0, s3);
                     else
                         s3->accel_start(1, 1, 0xffffffff, val | (val << 8) | (val << 16) | (val << 24), s3);
@@ -2269,7 +2276,7 @@ mmio_byte_write:
             if (s3->accel.cmd & S3_CMD_WAIT_YES) {
                 if ((s3->accel.cmd & S3_CMD_BUS_SIZE) == S3_CMD_BUS_SIZE_16) {
                     if (((s3->accel.multifunc[S3_MF_PIX_CNTL] & S3_PIX_CNTL_SRC) == S3_PIX_CNTL_SRC_CPU) || (s3->accel.cmd & S3_CMD_PX_MD)) {
-                        if (((s3->accel.frgd_mix & 0x60) != 0x40) || ((s3->accel.bkgd_mix & 0x60) != 0x40))
+                        if (((s3->accel.frgd_mix & S3_MIX_SRC) != S3_MIX_SRC_CPU) || ((s3->accel.bkgd_mix & S3_MIX_SRC) != S3_MIX_SRC_CPU))
                             s3->accel_start(16, 1, val | (val << 8) | (val << 16) | (val << 24), 0, s3);
                         else
                             s3->accel_start(2, 1, 0xffffffff, val | (val << 8) | (val << 16) | (val << 24), s3);
@@ -2277,7 +2284,7 @@ mmio_byte_write:
                         s3->accel_start(2, 1, 0xffffffff, val | (val << 8) | (val << 16) | (val << 24), s3);
                 } else {
                     if (((s3->accel.multifunc[S3_MF_PIX_CNTL] & S3_PIX_CNTL_SRC) == S3_PIX_CNTL_SRC_CPU) || (s3->accel.cmd & S3_CMD_PX_MD)) {
-                        if (((s3->accel.frgd_mix & 0x60) != 0x40) || ((s3->accel.bkgd_mix & 0x60) != 0x40))
+                        if (((s3->accel.frgd_mix & S3_MIX_SRC) != S3_MIX_SRC_CPU) || ((s3->accel.bkgd_mix & S3_MIX_SRC) != S3_MIX_SRC_CPU))
                             s3->accel_start(8, 1, val | (val << 8) | (val << 16) | (val << 24), 0, s3);
                         else
                             s3->accel_start(1, 1, 0xffffffff, val | (val << 8) | (val << 16) | (val << 24), s3);
@@ -6544,7 +6551,7 @@ s3_accel_in(uint16_t port, void *priv)
                 switch (s3->accel.cmd & S3_CMD_BUS_SIZE) {
                     case S3_CMD_BUS_SIZE_8:
                         if (((s3->accel.multifunc[S3_MF_PIX_CNTL] & S3_PIX_CNTL_SRC) == S3_PIX_CNTL_SRC_CPU) || (s3->accel.cmd & S3_CMD_PX_MD)) {
-                            if (((s3->accel.frgd_mix & 0x60) != 0x40) || ((s3->accel.bkgd_mix & 0x60) != 0x40))
+                            if (((s3->accel.frgd_mix & S3_MIX_SRC) != S3_MIX_SRC_CPU) || ((s3->accel.bkgd_mix & S3_MIX_SRC) != S3_MIX_SRC_CPU))
                                 s3->accel_start(8, 1, s3->accel.pix_trans[0], 0, s3);
                             else
                                 s3->accel_start(1, 1, 0xffffffff, s3->accel.pix_trans[0], s3);
@@ -6553,7 +6560,7 @@ s3_accel_in(uint16_t port, void *priv)
                         break;
                     case S3_CMD_BUS_SIZE_16:
                         if (((s3->accel.multifunc[S3_MF_PIX_CNTL] & S3_PIX_CNTL_SRC) == S3_PIX_CNTL_SRC_CPU) || (s3->accel.cmd & S3_CMD_PX_MD)) {
-                            if (((s3->accel.frgd_mix & 0x60) != 0x40) || ((s3->accel.bkgd_mix & 0x60) != 0x40))
+                            if (((s3->accel.frgd_mix & S3_MIX_SRC) != S3_MIX_SRC_CPU) || ((s3->accel.bkgd_mix & S3_MIX_SRC) != S3_MIX_SRC_CPU))
                                 s3->accel_start(16, 1, s3->accel.pix_trans[0], 0, s3);
                             else
                                 s3->accel_start(2, 1, 0xffffffff, s3->accel.pix_trans[0], s3);
@@ -6576,7 +6583,7 @@ s3_accel_in(uint16_t port, void *priv)
                 switch (s3->accel.cmd & S3_CMD_BUS_SIZE) {
                     case S3_CMD_BUS_SIZE_8:
                         if (((s3->accel.multifunc[S3_MF_PIX_CNTL] & S3_PIX_CNTL_SRC) == S3_PIX_CNTL_SRC_CPU) || (s3->accel.cmd & S3_CMD_PX_MD)) {
-                            if (((s3->accel.frgd_mix & 0x60) != 0x40) || ((s3->accel.bkgd_mix & 0x60) != 0x40))
+                            if (((s3->accel.frgd_mix & S3_MIX_SRC) != S3_MIX_SRC_CPU) || ((s3->accel.bkgd_mix & S3_MIX_SRC) != S3_MIX_SRC_CPU))
                                 s3->accel_start(8, 1, s3->accel.pix_trans[0] | (s3->accel.pix_trans[1] << 8), 0, s3);
                             else
                                 s3->accel_start(1, 1, 0xffffffff, s3->accel.pix_trans[0] | (s3->accel.pix_trans[1] << 8), s3);
@@ -6585,7 +6592,7 @@ s3_accel_in(uint16_t port, void *priv)
                         break;
                     case S3_CMD_BUS_SIZE_16:
                         if (((s3->accel.multifunc[S3_MF_PIX_CNTL] & S3_PIX_CNTL_SRC) == S3_PIX_CNTL_SRC_CPU) || (s3->accel.cmd & S3_CMD_PX_MD)) {
-                            if (((s3->accel.frgd_mix & 0x60) != 0x40) || ((s3->accel.bkgd_mix & 0x60) != 0x40)) {
+                            if (((s3->accel.frgd_mix & S3_MIX_SRC) != S3_MIX_SRC_CPU) || ((s3->accel.bkgd_mix & S3_MIX_SRC) != S3_MIX_SRC_CPU)) {
                                 if (s3->accel.cmd & S3_CMD_BYTE_SWP)
                                     s3->accel_start(16, 1, s3->accel.pix_trans[1] | (s3->accel.pix_trans[0] << 8), 0, s3);
                                 else
@@ -6626,7 +6633,7 @@ s3_accel_in(uint16_t port, void *priv)
                 switch (s3->accel.cmd & S3_CMD_BUS_SIZE) {
                     case S3_CMD_BUS_SIZE_8:
                         if (((s3->accel.multifunc[S3_MF_PIX_CNTL] & S3_PIX_CNTL_SRC) == S3_PIX_CNTL_SRC_CPU) || (s3->accel.cmd & S3_CMD_PX_MD)) {
-                            if (((s3->accel.frgd_mix & 0x60) != 0x40) || ((s3->accel.bkgd_mix & 0x60) != 0x40))
+                            if (((s3->accel.frgd_mix & S3_MIX_SRC) != S3_MIX_SRC_CPU) || ((s3->accel.bkgd_mix & S3_MIX_SRC) != S3_MIX_SRC_CPU))
                                 s3->accel_start(8, 1, s3->accel.pix_trans[0] | (s3->accel.pix_trans[1] << 8) | (s3->accel.pix_trans[2] << 16) | (s3->accel.pix_trans[3] << 24), 0, s3);
                             else
                                 s3->accel_start(1, 1, 0xffffffff, s3->accel.pix_trans[0] | (s3->accel.pix_trans[1] << 8) | (s3->accel.pix_trans[2] << 16) | (s3->accel.pix_trans[3] << 24), s3);
@@ -6635,7 +6642,7 @@ s3_accel_in(uint16_t port, void *priv)
                         break;
                     case S3_CMD_BUS_SIZE_16:
                         if (((s3->accel.multifunc[S3_MF_PIX_CNTL] & S3_PIX_CNTL_SRC) == S3_PIX_CNTL_SRC_CPU) || (s3->accel.cmd & S3_CMD_PX_MD)) {
-                            if (((s3->accel.frgd_mix & 0x60) != 0x40) || ((s3->accel.bkgd_mix & 0x60) != 0x40)) {
+                            if (((s3->accel.frgd_mix & S3_MIX_SRC) != S3_MIX_SRC_CPU) || ((s3->accel.bkgd_mix & S3_MIX_SRC) != S3_MIX_SRC_CPU)) {
                                 if (s3->accel.cmd & S3_CMD_BYTE_SWP)
                                     s3->accel_start(16, 1, s3->accel.pix_trans[3] | (s3->accel.pix_trans[2] << 8) | (s3->accel.pix_trans[1] << 16) | (s3->accel.pix_trans[0] << 24), 0, s3);
                                 else
@@ -6690,7 +6697,7 @@ s3_accel_in_w(uint16_t port, void *priv)
             switch (s3->accel.cmd & S3_CMD_BUS_SIZE) {
                 case S3_CMD_BUS_SIZE_8:
                     if (((s3->accel.multifunc[S3_MF_PIX_CNTL] & S3_PIX_CNTL_SRC) == S3_PIX_CNTL_SRC_CPU) || (s3->accel.cmd & S3_CMD_PX_MD)) {
-                        if (((s3->accel.frgd_mix & 0x60) != 0x40) || ((s3->accel.bkgd_mix & 0x60) != 0x40)) {
+                        if (((s3->accel.frgd_mix & S3_MIX_SRC) != S3_MIX_SRC_CPU) || ((s3->accel.bkgd_mix & S3_MIX_SRC) != S3_MIX_SRC_CPU)) {
                             if (s3->accel.cmd & S3_CMD_BYTE_SWP)
                                 temp = (temp >> 8) | (temp << 8);
 
@@ -6702,7 +6709,7 @@ s3_accel_in_w(uint16_t port, void *priv)
                     break;
                 case S3_CMD_BUS_SIZE_16:
                     if (((s3->accel.multifunc[S3_MF_PIX_CNTL] & S3_PIX_CNTL_SRC) == S3_PIX_CNTL_SRC_CPU) || (s3->accel.cmd & S3_CMD_PX_MD)) {
-                        if (((s3->accel.frgd_mix & 0x60) != 0x40) || ((s3->accel.bkgd_mix & 0x60) != 0x40)) {
+                        if (((s3->accel.frgd_mix & S3_MIX_SRC) != S3_MIX_SRC_CPU) || ((s3->accel.bkgd_mix & S3_MIX_SRC) != S3_MIX_SRC_CPU)) {
                             if (s3->accel.cmd & S3_CMD_BYTE_SWP)
                                 temp = (temp >> 8) | (temp << 8);
 
@@ -6744,7 +6751,7 @@ s3_accel_in_l(UNUSED(uint16_t port), void *priv)
         switch (s3->accel.cmd & S3_CMD_BUS_SIZE) {
             case S3_CMD_BUS_SIZE_8:
                 if (((s3->accel.multifunc[S3_MF_PIX_CNTL] & S3_PIX_CNTL_SRC) == S3_PIX_CNTL_SRC_CPU) || (s3->accel.cmd & S3_CMD_PX_MD)) {
-                    if (((s3->accel.frgd_mix & 0x60) != 0x40) || ((s3->accel.bkgd_mix & 0x60) != 0x40)) {
+                    if (((s3->accel.frgd_mix & S3_MIX_SRC) != S3_MIX_SRC_CPU) || ((s3->accel.bkgd_mix & S3_MIX_SRC) != S3_MIX_SRC_CPU)) {
                         if (s3->accel.cmd & S3_CMD_BYTE_SWP)
                             temp = ((temp & 0xff00ff00) >> 8) | ((temp & 0x00ff00ff) << 8);
                         s3->accel_start(8, 1, temp, 0, s3);
@@ -6760,7 +6767,7 @@ s3_accel_in_l(UNUSED(uint16_t port), void *priv)
                 break;
             case S3_CMD_BUS_SIZE_16:
                 if (((s3->accel.multifunc[S3_MF_PIX_CNTL] & S3_PIX_CNTL_SRC) == S3_PIX_CNTL_SRC_CPU) || (s3->accel.cmd & S3_CMD_PX_MD)) {
-                    if (((s3->accel.frgd_mix & 0x60) != 0x40) || ((s3->accel.bkgd_mix & 0x60) != 0x40)) {
+                    if (((s3->accel.frgd_mix & S3_MIX_SRC) != S3_MIX_SRC_CPU) || ((s3->accel.bkgd_mix & S3_MIX_SRC) != S3_MIX_SRC_CPU)) {
                         if (s3->accel.cmd & S3_CMD_BYTE_SWP)
                             temp = ((temp & 0xff00ff00) >> 8) | ((temp & 0x00ff00ff) << 8);
                         s3->accel_start(16, 1, temp, 0, s3);
@@ -7082,7 +7089,7 @@ s3_accel_read(uint32_t addr, void *priv)
             switch (s3->accel.cmd & S3_CMD_BUS_SIZE) {
                 case S3_CMD_BUS_SIZE_8:
                     if (((s3->accel.multifunc[S3_MF_PIX_CNTL] & S3_PIX_CNTL_SRC) == S3_PIX_CNTL_SRC_CPU) || (s3->accel.cmd & S3_CMD_PX_MD)) {
-                        if (((s3->accel.frgd_mix & 0x60) != 0x40) || ((s3->accel.bkgd_mix & 0x60) != 0x40))
+                        if (((s3->accel.frgd_mix & S3_MIX_SRC) != S3_MIX_SRC_CPU) || ((s3->accel.bkgd_mix & S3_MIX_SRC) != S3_MIX_SRC_CPU))
                             s3->accel_start(8, 1, temp | (temp << 8) | (temp << 16) | (temp << 24), 0, s3);
                         else
                             s3->accel_start(1, 1, 0xffffffff, temp | (temp << 8) | (temp << 16) | (temp << 24), s3);
@@ -7091,7 +7098,7 @@ s3_accel_read(uint32_t addr, void *priv)
                     break;
                 case S3_CMD_BUS_SIZE_16:
                     if (((s3->accel.multifunc[S3_MF_PIX_CNTL] & S3_PIX_CNTL_SRC) == S3_PIX_CNTL_SRC_CPU) || (s3->accel.cmd & S3_CMD_PX_MD)) {
-                        if (((s3->accel.frgd_mix & 0x60) != 0x40) || ((s3->accel.bkgd_mix & 0x60) != 0x40))
+                        if (((s3->accel.frgd_mix & S3_MIX_SRC) != S3_MIX_SRC_CPU) || ((s3->accel.bkgd_mix & S3_MIX_SRC) != S3_MIX_SRC_CPU))
                             s3->accel_start(16, 1, temp | (temp << 8) | (temp << 16) | (temp << 24), 0, s3);
                         else
                             s3->accel_start(2, 1, 0xffffffff, temp | (temp << 8) | (temp << 16) | (temp << 24), s3);
@@ -7154,7 +7161,7 @@ s3_accel_read_w(uint32_t addr, void *priv)
             switch (s3->accel.cmd & S3_CMD_BUS_SIZE) {
                 case S3_CMD_BUS_SIZE_8:
                     if (((s3->accel.multifunc[S3_MF_PIX_CNTL] & S3_PIX_CNTL_SRC) == S3_PIX_CNTL_SRC_CPU) || (s3->accel.cmd & S3_CMD_PX_MD)) {
-                        if (((s3->accel.frgd_mix & 0x60) != 0x40) || ((s3->accel.bkgd_mix & 0x60) != 0x40))
+                        if (((s3->accel.frgd_mix & S3_MIX_SRC) != S3_MIX_SRC_CPU) || ((s3->accel.bkgd_mix & S3_MIX_SRC) != S3_MIX_SRC_CPU))
                             s3->accel_start(8, 1, temp | (temp << 16), 0, s3);
                         else
                             s3->accel_start(1, 1, 0xffffffff, temp | (temp << 16), s3);
@@ -7163,7 +7170,7 @@ s3_accel_read_w(uint32_t addr, void *priv)
                     break;
                 case S3_CMD_BUS_SIZE_16:
                     if (((s3->accel.multifunc[S3_MF_PIX_CNTL] & S3_PIX_CNTL_SRC) == S3_PIX_CNTL_SRC_CPU) || (s3->accel.cmd & S3_CMD_PX_MD)) {
-                        if (((s3->accel.frgd_mix & 0x60) != 0x40) || ((s3->accel.bkgd_mix & 0x60) != 0x40))
+                        if (((s3->accel.frgd_mix & S3_MIX_SRC) != S3_MIX_SRC_CPU) || ((s3->accel.bkgd_mix & S3_MIX_SRC) != S3_MIX_SRC_CPU))
                             s3->accel_start(16, 1, temp | (temp << 16), 0, s3);
                         else
                             s3->accel_start(2, 1, 0xffffffff, temp | (temp << 16), s3);
@@ -7337,7 +7344,7 @@ s3_accel_read_l(uint32_t addr, void *priv)
             switch (s3->accel.cmd & S3_CMD_BUS_SIZE) {
                 case S3_CMD_BUS_SIZE_8:
                     if (((s3->accel.multifunc[S3_MF_PIX_CNTL] & S3_PIX_CNTL_SRC) == S3_PIX_CNTL_SRC_CPU) || (s3->accel.cmd & S3_CMD_PX_MD)) {
-                        if (((s3->accel.frgd_mix & 0x60) != 0x40) || ((s3->accel.bkgd_mix & 0x60) != 0x40)) {
+                        if (((s3->accel.frgd_mix & S3_MIX_SRC) != S3_MIX_SRC_CPU) || ((s3->accel.bkgd_mix & S3_MIX_SRC) != S3_MIX_SRC_CPU)) {
                             s3->accel_start(8, 1, temp, 0, s3);
                             s3->accel_start(8, 1, temp >> 16, 0, s3);
                         } else {
@@ -7351,7 +7358,7 @@ s3_accel_read_l(uint32_t addr, void *priv)
                     break;
                 case S3_CMD_BUS_SIZE_16:
                     if (((s3->accel.multifunc[S3_MF_PIX_CNTL] & S3_PIX_CNTL_SRC) == S3_PIX_CNTL_SRC_CPU) || (s3->accel.cmd & S3_CMD_PX_MD)) {
-                        if (((s3->accel.frgd_mix & 0x60) != 0x40) || ((s3->accel.bkgd_mix & 0x60) != 0x40)) {
+                        if (((s3->accel.frgd_mix & S3_MIX_SRC) != S3_MIX_SRC_CPU) || ((s3->accel.bkgd_mix & S3_MIX_SRC) != S3_MIX_SRC_CPU)) {
                             s3->accel_start(16, 1, temp, 0, s3);
                             s3->accel_start(16, 1, temp >> 16, 0, s3);
                         } else {
@@ -7424,7 +7431,7 @@ polygon_setup(s3_t *s3)
 
 #define MIX_READ                                                                                  \
     {                                                                                             \
-        switch ((mix_dat & mix_mask) ? (s3->accel.frgd_mix & 0xf) : (s3->accel.bkgd_mix & 0xf)) { \
+        switch ((mix_dat & mix_mask) ? (s3->accel.frgd_mix & S3_MIX_TYPE) : (s3->accel.bkgd_mix & S3_MIX_TYPE)) { \
             case 0x0:                                                                             \
                 dest_dat = ~dest_dat;                                                             \
                 break;                                                                            \
@@ -8700,8 +8707,8 @@ s3_accel_start(int count, int cpu_input, uint32_t mix_dat, uint32_t cpu_data, vo
     uint32_t  dstbase;
     int       x_mul;
 
-    frgd_mix = (s3->accel.frgd_mix >> 5) & 3;
-    bkgd_mix = (s3->accel.bkgd_mix >> 5) & 3;
+    frgd_mix = (s3->accel.frgd_mix >> S3_MIX_SRC_SHIFT) & 3;
+    bkgd_mix = (s3->accel.bkgd_mix >> S3_MIX_SRC_SHIFT) & 3;
 
     if (((s3->chip >= S3_TRIO64) || (s3->chip == S3_VISION968) || (s3->chip == S3_VISION868)) && (s3->accel.cmd & S3_CMD_TYPE_3))
         cmd |= 0x08;
@@ -8724,7 +8731,7 @@ s3_accel_start(int count, int cpu_input, uint32_t mix_dat, uint32_t cpu_data, vo
 
     if (cpu_input && s3_accel_packed4(s3) &&
         ((((s3->accel.multifunc[S3_MF_PIX_CNTL] & S3_PIX_CNTL_SRC) != S3_PIX_CNTL_SRC_CPU) && !(s3->accel.cmd & S3_CMD_PX_MD)) ||
-         (((s3->accel.frgd_mix & 0x60) == 0x40) && ((s3->accel.bkgd_mix & 0x60) == 0x40)))) {
+         (((s3->accel.frgd_mix & S3_MIX_SRC) == S3_MIX_SRC_CPU) && ((s3->accel.bkgd_mix & S3_MIX_SRC) == S3_MIX_SRC_CPU)))) {
         /* Expand up to eight nibbles for the byte-oriented drawing loops. */
         cpu_dat = 0;
         for (int i = 0; i < 4; i++) {
@@ -9401,7 +9408,7 @@ s3_accel_start(int count, int cpu_input, uint32_t mix_dat, uint32_t cpu_data, vo
             if ((s3->accel.cmd & S3_CMD_WAIT_YES) && !cpu_input)
                 return; /*Wait for data from CPU*/
 
-            if (!cpu_input && (frgd_mix == 3) && !vram_mask && !(s3->accel.multifunc[S3_MF_MULT_MISC] & S3_MULT_MISC_ENB_CMP) && ((s3->accel.cmd & (S3_CMD_DIR_X_POS | S3_CMD_DIR_Y_POS)) == (S3_CMD_DIR_X_POS | S3_CMD_DIR_Y_POS)) && ((s3->accel.frgd_mix & 0xf) == 7) && ((s3->accel.bkgd_mix & 0xf) == 7)) {
+            if (!cpu_input && (frgd_mix == 3) && !vram_mask && !(s3->accel.multifunc[S3_MF_MULT_MISC] & S3_MULT_MISC_ENB_CMP) && ((s3->accel.cmd & (S3_CMD_DIR_X_POS | S3_CMD_DIR_Y_POS)) == (S3_CMD_DIR_X_POS | S3_CMD_DIR_Y_POS)) && ((s3->accel.frgd_mix & S3_MIX_TYPE) == 7) && ((s3->accel.bkgd_mix & S3_MIX_TYPE) == 7)) {
                 s3_log("Special BitBLT.\n");
                 while (1) {
                     if (s3_accel_clip(s3, s3_accel_clip_x(s3, s3->accel.dx), s3->accel.dy, clip_l, clip_r, clip_t, clip_b)) {
