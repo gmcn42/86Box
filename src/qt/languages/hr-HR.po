@@ -3813,6 +3813,9 @@ msgstr "Uređaj za izlaz zvuka:"
 msgid "System Default"
 msgstr "Zadana postavka operativnog sustava"
 
+msgid "Resampler:"
+msgstr ""
+
 msgid "Unable to open image or folder \"%s\"."
 msgstr "Nije bilo moguće otvoriti sliku ili mapu \"%s\"."
 

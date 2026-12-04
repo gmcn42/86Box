@@ -3802,6 +3802,9 @@ msgstr "Thiết bị đầu ra âm thanh:"
 msgid "System Default"
 msgstr "Mặc định hệ thống"
 
+msgid "Resampler:"
+msgstr ""
+
 msgid "Unable to open image or folder \"%s\"."
 msgstr "Không thể mở ảnh đĩa hoặc thư mục \"%s\"."
 
