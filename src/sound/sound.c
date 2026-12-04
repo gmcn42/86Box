@@ -68,6 +68,7 @@ int  ym2151_pos_global                  = 0;
 int  wavetable_pos_global               = 0;
 int  sound_gain                         = 0;
 char sound_output_device[512]           = { 0 };
+char sound_resampler[128]               = { 0 };
 
 static void sound_stream_load_gains(void);
 static void *sound_streams[I_MAX]                = { NULL };

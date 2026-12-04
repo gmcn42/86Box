@@ -3817,6 +3817,9 @@ msgstr "Naprava za zvočni izhod:"
 msgid "System Default"
 msgstr "Sistemsko privzeto"
 
+msgid "Resampler:"
+msgstr ""
+
 msgid "Unable to open image or folder \"%s\"."
 msgstr "Ni bilo mogoče odpreti slike ali mape \"%s\"."
 

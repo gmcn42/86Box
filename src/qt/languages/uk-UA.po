@@ -3872,6 +3872,9 @@ msgstr "Пристрій виведення звуку:"
 msgid "System Default"
 msgstr "Системний за замовчуванням"
 
+msgid "Resampler:"
+msgstr ""
+
 msgid "Unable to open image or folder \"%s\"."
 msgstr "Неможливо відкрити файл або папку «%s»."
 

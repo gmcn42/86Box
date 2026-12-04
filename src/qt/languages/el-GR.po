@@ -3887,6 +3887,9 @@ msgstr "Συσκευή εξόδου ήχου:"
 msgid "System Default"
 msgstr "Προεπιλογή Συστήματος"
 
+msgid "Resampler:"
+msgstr ""
+
 msgid "Unable to open image or folder \"%s\"."
 msgstr "Αδυναμία ανοίγματος εικόνας ή φακέλου \"%s\"."
 

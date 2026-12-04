@@ -33,6 +33,7 @@ PreferencesSound::PreferencesSound(QWidget *parent)
     }
     populatingBackend = false;
     populateAudioOutputDevices(sound_backend_current);
+    populateResamplers(sound_backend_current);
 }
 
 PreferencesSound::~PreferencesSound()
@@ -45,10 +46,13 @@ PreferencesSound::save()
 {
     const int      backend   = ui->comboBoxSoundBackend->currentData().toInt();
     const QString  outDev    = ui->comboBoxAudioOutputDevice->currentData().toString();
-    const bool     outMoved  = (backend != sound_backend_current) || (outDev != QString(sound_output_device));
+    const QString  resampler = ui->comboBoxResampler->currentData().toString();
+    const bool     outMoved  = (backend != sound_backend_current) || (outDev != QString(sound_output_device)) ||
+                               (resampler != QString(sound_resampler));
 
     sound_backend_current = backend;
     qstrncpy(sound_output_device, outDev.toUtf8().constData(), sizeof(sound_output_device));
+    qstrncpy(sound_resampler, resampler.toUtf8().constData(), sizeof(sound_resampler));
 
     /* The manager has no sound running, only the emulator needs to switch. */
     if (outMoved && sound_output_is_open())
@@ -81,10 +85,35 @@ PreferencesSound::populateAudioOutputDevices(const int backend)
 }
 
 void
+PreferencesSound::populateResamplers(const int backend)
+{
+    /* Like the device, the selected resampler belongs to its backend. */
+    const QString resName = (backend == sound_backend_current) ? QString(sound_resampler) : QString();
+
+    ui->comboBoxResampler->clear();
+    ui->comboBoxResampler->addItem(tr("Default"), QString(""));
+    int selected = 0;
+
+    const char *list = sound_backend_get_resamplers_of(backend);
+    if (list != nullptr) {
+        for (const char *name = list; *name != '\0'; name += strlen(name) + 1) {
+            const QString itemName = QString::fromUtf8(name);
+            ui->comboBoxResampler->addItem(itemName, itemName);
+            if (itemName == resName)
+                selected = ui->comboBoxResampler->count() - 1;
+        }
+    }
+
+    ui->comboBoxResampler->setCurrentIndex(selected);
+    ui->comboBoxResampler->setEnabled(list != nullptr);
+}
+
+void
 PreferencesSound::on_comboBoxSoundBackend_currentIndexChanged(int index)
 {
     if ((index < 0) || populatingBackend)
         return;
 
     populateAudioOutputDevices(ui->comboBoxSoundBackend->currentData().toInt());
+    populateResamplers(ui->comboBoxSoundBackend->currentData().toInt());
 }

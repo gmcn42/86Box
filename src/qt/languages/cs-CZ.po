@@ -3938,6 +3938,9 @@ msgstr "Výstupní zvukové zařízení:"
 msgid "System Default"
 msgstr "Výchozí nastavení systému"
 
+msgid "Resampler:"
+msgstr ""
+
 msgid "Unable to open image or folder \"%s\"."
 msgstr "Obraz nebo složku \"%s\" nelze otevřít."
 

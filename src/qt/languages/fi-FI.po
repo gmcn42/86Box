@@ -3807,6 +3807,9 @@ msgstr "Äänen ulostulolaite:"
 msgid "System Default"
 msgstr "Järjestelmän oletus"
 
+msgid "Resampler:"
+msgstr ""
+
 msgid "Unable to open image or folder \"%s\"."
 msgstr "Levykuvaa tai kansiota \"%s\" ei voitu avata."
 

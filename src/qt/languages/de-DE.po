@@ -3807,6 +3807,9 @@ msgstr "Audio-Ausgabegerät:"
 msgid "System Default"
 msgstr "Systemstandard"
 
+msgid "Resampler:"
+msgstr "Resampler:"
+
 msgid "Unable to open image or folder \"%s\"."
 msgstr "Das Abbild oder der Ordner \"%s\" kann nicht geöffnet werden."
 

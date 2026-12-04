@@ -3814,6 +3814,9 @@ msgstr "Dispositivo de saída de áudio:"
 msgid "System Default"
 msgstr "Padrão do sistema"
 
+msgid "Resampler:"
+msgstr ""
+
 msgid "Unable to open image or folder \"%s\"."
 msgstr "Não foi possível abrir a imagem ou pasta \"%s\"."
 
