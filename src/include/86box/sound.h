@@ -46,6 +46,10 @@ typedef struct _sound_backend_ {
 
     /* Probes which of the candidate rates a device supports; returns count. */
     int         (*get_device_supported_rates)(const char *device_name, int *rates_out, int max);
+
+    /* The resamplers the backend offers, as a list of NUL-terminated names
+       ended by an empty one; NULL if it can not choose. */
+    const char *(*get_resamplers)(void);
 } sound_backend_t;
 
 extern const sound_backend_t sound_backend_audio4;
@@ -64,6 +68,7 @@ extern const char *          sound_backend_get_output_devices_of(int backend);
 extern const char *          sound_backend_get_input_devices_of(int backend);
 extern int                   sound_backend_get_supported_rates_of(int backend, const char *device_name,
                                                                   int *rates_out, int max_rates);
+extern const char *          sound_backend_get_resamplers_of(int backend);
 
 extern void                  sound_backend_give_buffer(void *src, const void *buf,
                                                        int size, int gain);
@@ -118,6 +123,7 @@ extern void            sound_source_reopen_all(void);
 
 extern int  sound_gain;
 extern char sound_output_device[512]; /* selected audio output device name, empty = system default */
+extern char sound_resampler[128];     /* selected backend resampler name, empty = backend default */
 
 enum {
     I_NORMAL = 0,

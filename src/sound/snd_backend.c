@@ -162,6 +162,15 @@ sound_backend_get_supported_rates_of(const int backend, const char *device_name,
 }
 
 const char *
+sound_backend_get_resamplers_of(const int backend)
+{
+    if (sound_backend_valid(backend) && (sound_backends[backend].backend->get_resamplers != NULL))
+        return sound_backends[backend].backend->get_resamplers();
+
+    return NULL;
+}
+
+const char *
 sound_backend_get_internal_name(const int backend)
 {
     return sound_backend_valid(backend) ? sound_backends[backend].backend->internal_name : "none";
