@@ -590,16 +590,26 @@ cs423x_slam_enable(cs423x_t *dev, uint8_t enable)
     }
 }
 
+/* Give the OPL to the SBPro or the WSS side, whichever context is active. */
 static void
-cs423x_ctxswitch_write(uint16_t addr, UNUSED(uint8_t val), void *priv)
+cs423x_update_opl(cs423x_t *dev)
 {
-    cs423x_t *dev        = (cs423x_t *) priv;
-    uint8_t   ctx        = (dev->regs[7] & 0x80);
-    uint8_t   enable_opl = (dev->ad1848.xregs[4] & 0x10) && !(dev->indirect_regs[2] & 0x85); /* CS4236B+ */
+    const uint8_t ctx        = (dev->regs[7] & 0x80);
+    uint8_t       enable_opl = (dev->ad1848.xregs[4] & 0x10) && !(dev->indirect_regs[2] & 0x85); /* CS4236B+ */
 
     /* CS4232/4236 (non-B) doesn't have an IFM bit, always enable the OPL on these chips */
     if (dev->type <= CRYSTAL_CS4236)
         enable_opl = 1;
+
+    dev->sb->opl_enabled = !ctx && enable_opl;
+    dev->opl_wss         = ctx && enable_opl;
+}
+
+static void
+cs423x_ctxswitch_write(uint16_t addr, UNUSED(uint8_t val), void *priv)
+{
+    cs423x_t *dev = (cs423x_t *) priv;
+    uint8_t   ctx = (dev->regs[7] & 0x80);
 
     /* Check if a context switch (WSS=1 <-> SBPro=0) occurred through the address being written. */
     if ((dev->regs[7] & 0x80) ? ((addr & 0xfff0) == dev->sb_base) : ((addr & 0xfffc) == dev->wss_base)) {
@@ -625,8 +635,7 @@ cs423x_ctxswitch_write(uint16_t addr, UNUSED(uint8_t val), void *priv)
 
     /* Update OPL ownership and state regardless of context switch,
        to trap writes to other registers which may disable the OPL. */
-    dev->sb->opl_enabled = !ctx && enable_opl;
-    dev->opl_wss         = ctx && enable_opl;
+    cs423x_update_opl(dev);
 }
 
 #define CS423X_RECORD_CLAMP(x) (((x) < -32768) ? -32768 : (((x) > 32767) ? 32767 : (x)))
@@ -1114,6 +1123,10 @@ cs423x_reset(void *priv)
 
     /* Reset SLAM. */
     cs423x_slam_enable(dev, 1);
+
+    /* The OPL belongs to the SBPro context after reset. */
+    if (dev->sb)
+        cs423x_update_opl(dev);
 }
 
 static void *
