@@ -6287,3 +6287,15 @@ msgstr ""
 
 msgid "Parallel port"
 msgstr ""
+
+msgid "ECC"
+msgstr "ECC"
+
+msgid "Correctable error rate:"
+msgstr "Korrigierbare Fehlerrate:"
+
+msgid " per hour"
+msgstr " pro Stunde"
+
+msgid "Reported by the chipset; memory contents are not changed."
+msgstr "Vom Chipsatz gemeldet; der Speicherinhalt wird nicht verändert."
