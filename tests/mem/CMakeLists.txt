@@ -68,4 +68,21 @@ if(BUILD_TESTING)
     )
     target_link_libraries(phys_write_thread_test PRIVATE Threads::Threads)
     add_test(NAME phys_write_thread_test COMMAND phys_write_thread_test)
+
+    add_executable(mapping_gate_test mapping_gate_test.c)
+    target_include_directories(mapping_gate_test PRIVATE
+        ${PROJECT_SOURCE_DIR}/src/include
+        ${PROJECT_SOURCE_DIR}/src/cpu
+        ${PROJECT_BINARY_DIR}/src/include
+    )
+    target_compile_options(mapping_gate_test PRIVATE
+        $<$<C_COMPILER_ID:GNU,Clang,AppleClang>:-ffunction-sections;-fdata-sections>
+        # As for phys_read_thread_test: the warning is about mem.c's layout.
+        $<$<C_COMPILER_ID:Clang,AppleClang>:-Wno-static-in-inline>
+    )
+    target_link_options(mapping_gate_test PRIVATE
+        $<$<PLATFORM_ID:Darwin>:-Wl,-dead_strip>
+        $<$<AND:$<NOT:$<PLATFORM_ID:Darwin>>,$<C_COMPILER_ID:GNU,Clang>>:-Wl,--gc-sections>
+    )
+    add_test(NAME mapping_gate_test COMMAND mapping_gate_test)
 endif()
