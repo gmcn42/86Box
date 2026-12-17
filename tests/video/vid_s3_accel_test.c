@@ -154,6 +154,7 @@ void xga_write_test(uint32_t addr, uint8_t val, void *priv) { abort(); }
 /* Mappings only need their state, for the MMIO window; IRQs and timings don't matter here. */
 void mem_mapping_enable(mem_mapping_t *map) { map->enable = 1; }
 void mem_mapping_disable(mem_mapping_t *map) { map->enable = 0; }
+void mem_mapping_gate(mem_mapping_t *map, int enable) { map->enable = enable; }
 void mem_mapping_set_addr(mem_mapping_t *map, uint32_t base, uint32_t size) { map->base = base; map->size = size; map->enable = 1; }
 void mem_mapping_set_handler(mem_mapping_t *map, uint8_t (*read_b)(uint32_t addr, void *priv),
                              uint16_t (*read_w)(uint32_t addr, void *priv),
