@@ -2670,8 +2670,11 @@ v2_copy_state(v2_chip_t *dst, const v2_chip_t *src)
     const uint32_t  timer_t0    = dst->timer_t0;
     const uint32_t  last_bus    = dst->last_bus;
     const int       light       = dst->light;
+    /* The reply to a codec read command comes from the host's codec too. */
+    const uint32_t codec_io = dst->regs[CODEC_IO >> 2];
 
     memcpy(dst, src, sizeof(v2_chip_t));
+    dst->regs[CODEC_IO >> 2] = codec_io;
     dst->host        = host;
     dst->irq_src     = irq_src;
     dst->irq_level   = irq_level;
