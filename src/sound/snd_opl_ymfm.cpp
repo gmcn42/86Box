@@ -18,6 +18,8 @@
 #include <cstdlib>
 #include <cstring>
 #include <memory>
+#include <new>
+#include <optional>
 #include <type_traits>
 #include <utility>
 #include "ymfm/ymfm_ssg.h"
@@ -89,6 +91,22 @@ public:
 
     virtual ~YMFMChipBase()
     {
+    }
+
+    // The ymfm chips are used without a reset(), which is what clears their
+    // registers: they start from what their memory holds, so make that zero.
+    static void *operator new(size_t size)
+    {
+        void *ptr = calloc(1, size);
+
+        if (ptr == nullptr)
+            throw std::bad_alloc();
+        return ptr;
+    }
+
+    static void operator delete(void *ptr)
+    {
+        free(ptr);
     }
 
     fm_type  type() const { return m_type; }
@@ -188,7 +206,7 @@ public:
         timer_add(&m_timers[1], YMFMChip::timer2, this, 0);
 
         if (use_worker(type, is_48k)) {
-            m_shadow = std::make_unique<ChipType>(*this);
+            m_shadow.emplace(*this);
             m_worker = snd_worker_create(this, YMFMChip::worker_render, YMFMChip::worker_apply);
             timer_add(&m_advance_timer, YMFMChip::advance, this, 0);
             timer_on_auto(&m_advance_timer, YMFM_ADVANCE_US);
@@ -486,7 +504,7 @@ private:
 
     RenderInterface                m_render_intf;
     ChipType                       m_chip;   // On the worker if there is one.
-    std::unique_ptr<ChipType>      m_shadow; // With a worker: the copy the guest sees.
+    std::optional<ChipType>        m_shadow; // With a worker: the copy the guest sees. In this object, for its zeroed memory.
     snd_worker_t                  *m_worker = nullptr;
     pc_timer_t                     m_advance_timer;
     int                            m_shadow_pos       = 0; // Sample of the block the copy is at.
