@@ -4778,6 +4778,67 @@ s3_readl(uint32_t addr, void *priv)
     return svga_readl_linear(addr, svga);
 }
 
+/* The linear window. Its mapping may stay in the memory map while the window is off
+   (mem_mapping_gate()), and then answers as an address nothing decodes. */
+static uint8_t
+s3_read_linear(uint32_t addr, void *priv)
+{
+    s3_t *s3 = (s3_t *) priv;
+
+    return s3->linear_mapping.enable ? svga_read_linear(addr, &s3->svga) : 0xff;
+}
+
+static uint16_t
+s3_readw_linear(uint32_t addr, void *priv)
+{
+    s3_t *s3 = (s3_t *) priv;
+
+    return s3->linear_mapping.enable ? svga_readw_linear(addr, &s3->svga) : 0xffff;
+}
+
+static uint32_t
+s3_readl_linear(uint32_t addr, void *priv)
+{
+    s3_t *s3 = (s3_t *) priv;
+
+    return s3->linear_mapping.enable ? svga_readl_linear(addr, &s3->svga) : 0xffffffff;
+}
+
+static void
+s3_write_linear(uint32_t addr, uint8_t val, void *priv)
+{
+    s3_t *s3 = (s3_t *) priv;
+
+    if (s3->linear_mapping.enable)
+        svga_write_linear(addr, val, &s3->svga);
+}
+
+static void
+s3_writew_linear(uint32_t addr, uint16_t val, void *priv)
+{
+    s3_t *s3 = (s3_t *) priv;
+
+    if (s3->linear_mapping.enable)
+        svga_writew_linear(addr, val, &s3->svga);
+}
+
+static void
+s3_writel_linear(uint32_t addr, uint32_t val, void *priv)
+{
+    s3_t *s3 = (s3_t *) priv;
+
+    if (s3->linear_mapping.enable)
+        svga_writel_linear(addr, val, &s3->svga);
+}
+
+static uint8_t *
+s3_debug_ptr_linear(uint32_t addr, int write, void *priv)
+{
+    s3_t *s3 = (s3_t *) priv;
+
+    return s3->linear_mapping.enable ? svga_debug_ptr_common(addr, 1, write, &s3->svga) : NULL;
+}
+
 static void
 s3_render_4bpp_highres(svga_t *svga)
 {
@@ -6150,11 +6211,55 @@ s3_linear_window_size(const s3_t *s3)
     }
 }
 
+/* Where s3_updatemapping() wants a window, or enable = 0 for nowhere. */
+typedef struct s3_window_t {
+    int      enable;
+    uint32_t base;
+    uint32_t size;
+} s3_window_t;
+
+static void
+s3_window_set(s3_window_t *want, uint32_t base, uint32_t size)
+{
+    want->enable = 1;
+    want->base   = base;
+    want->size   = size;
+}
+
+static void
+s3_window_apply(mem_mapping_t *map, const s3_window_t *want, int gated)
+{
+    if (want->enable && ((map->base != want->base) || (map->size != want->size)))
+        mem_mapping_set_addr(map, want->base, want->size);
+    else if (map->enable != want->enable) {
+        if (gated)
+            mem_mapping_gate(map, want->enable);
+        else if (want->enable)
+            mem_mapping_enable(map);
+        else
+            mem_mapping_disable(map);
+    }
+}
+
+static void
+s3_windows_apply(s3_t *s3, const s3_window_t *vga, const s3_window_t *linear, const s3_window_t *mmio, const s3_window_t *new_mmio)
+{
+    s3_window_apply(&s3->svga.mapping, vga, 0);
+    s3_window_apply(&s3->linear_mapping, linear, 1);
+    s3_window_apply(&s3->mmio_mapping, mmio, 0);
+    s3_window_apply(&s3->new_mmio_mapping, new_mmio, 0);
+}
+
 static void
 s3_updatemapping(s3_t *s3)
 {
     svga_t *svga = &s3->svga;
     xga_t  *xga  = (xga_t *) svga->xga;
+    /* Drivers switch windows around single pixels, so only what changed in the end is applied. */
+    s3_window_t vga_win      = { 0 };
+    s3_window_t linear_win   = { 0 };
+    s3_window_t mmio_win     = { 0 };
+    s3_window_t new_mmio_win = { 0 };
 
     if (s3_is_pc98(s3)) {
         if (s3_is_pc98_wsn_v(s3)) {
@@ -6201,21 +6306,18 @@ s3_updatemapping(s3_t *s3)
     }
 
     if (!s3_video_decoding_enabled(s3) || (s3->pci && !(s3->pci_regs[PCI_REG_COMMAND] & PCI_COMMAND_MEM))) {
-        mem_mapping_disable(&svga->mapping);
-        mem_mapping_disable(&s3->linear_mapping);
-        mem_mapping_disable(&s3->mmio_mapping);
-        mem_mapping_disable(&s3->new_mmio_mapping);
+        s3_windows_apply(s3, &vga_win, &linear_win, &mmio_win, &new_mmio_win);
         return;
     }
 
     /*Banked framebuffer*/
     if (!s3_vga_decoding_enabled(s3))
-        mem_mapping_disable(&svga->mapping);
+        vga_win.enable = 0;
     else if (svga->crtc[0x31] & 0x08) /*Enhanced mode mappings*/
     {
         s3_log("Enhanced Mode Mapping, gdc6=%02x.\n", svga->gdcreg[6] & 0xc);
         /* Enhanced mode forces 64kb at 0xa0000*/
-        mem_mapping_set_addr(&svga->mapping, 0xa0000, 0x10000);
+        s3_window_set(&vga_win, 0xa0000, 0x10000);
         svga->banked_mask = 0xffff;
         if (xga_active && (svga->xga != NULL)) {
             xga->on = 0;
@@ -6224,11 +6326,11 @@ s3_updatemapping(s3_t *s3)
     } else
         switch (svga->gdcreg[6] & 0xc) { /*VGA mapping*/
             case 0x0: /*128k at A0000*/
-                mem_mapping_set_addr(&svga->mapping, 0xa0000, 0x20000);
+                s3_window_set(&vga_win, 0xa0000, 0x20000);
                 svga->banked_mask = 0xffff;
                 break;
             case 0x4: /*64k at A0000*/
-                mem_mapping_set_addr(&svga->mapping, 0xa0000, 0x10000);
+                s3_window_set(&vga_win, 0xa0000, 0x10000);
                 svga->banked_mask = 0xffff;
                 if (xga_active && (svga->xga != NULL)) {
                     xga->on = 0;
@@ -6236,11 +6338,11 @@ s3_updatemapping(s3_t *s3)
                 }
                 break;
             case 0x8: /*32k at B0000*/
-                mem_mapping_set_addr(&svga->mapping, 0xb0000, 0x08000);
+                s3_window_set(&vga_win, 0xb0000, 0x08000);
                 svga->banked_mask = 0x7fff;
                 break;
             case 0xC: /*32k at B8000*/
-                mem_mapping_set_addr(&svga->mapping, 0xb8000, 0x08000);
+                s3_window_set(&vga_win, 0xb8000, 0x08000);
                 svga->banked_mask = 0x7fff;
                 break;
 
@@ -6261,15 +6363,14 @@ s3_updatemapping(s3_t *s3)
 
         if ((svga->crtc[0x58] & 0x10) || (s3->accel.advfunc_cntl & 0x10)) {
             /*Linear framebuffer*/
-            mem_mapping_disable(&svga->mapping);
+            vga_win.enable = 0;
 
             s3->linear_size = s3_linear_window_size(s3);
             s3->linear_base &= ~(s3->linear_size - 1);
             s3_log("First LinearBase update=%x, size=%x, mmio1=%02x, mmio2=%02x, mapenable=%x.\n", s3->linear_base, s3->linear_size, svga->crtc[0x53] & 0x10, s3->accel.advfunc_cntl & 0x20, svga->mapping.enable);
             if ((s3->linear_base == 0xa0000) || (s3->linear_size == 0x10000)) {
-                mem_mapping_disable(&s3->linear_mapping);
                 if (!(svga->crtc[0x53] & 0x10) && s3_vga_decoding_enabled(s3)) {
-                    mem_mapping_set_addr(&svga->mapping, 0xa0000, 0x10000);
+                    s3_window_set(&vga_win, 0xa0000, 0x10000);
                     svga->banked_mask = 0xffff;
                     s3_log("Actually enable banked mapping=%d.\n", svga->mapping.enable);
                 }
@@ -6282,40 +6383,31 @@ s3_updatemapping(s3_t *s3)
                 }
                 s3_log("Update LinearBase update=%x, size=%x.\n", s3->linear_base, s3->linear_size);
                 if (s3->linear_base)
-                    mem_mapping_set_addr(&s3->linear_mapping, s3->linear_base, s3->linear_size);
-                else
-                    mem_mapping_disable(&s3->linear_mapping);
+                    s3_window_set(&linear_win, s3->linear_base, s3->linear_size);
             }
             svga->fb_only = 1;
-        } else {
-            mem_mapping_disable(&s3->linear_mapping);
+        } else
             svga->fb_only = 0;
-        }
 
         /* Memory mapped I/O. */
         s3_log("CRTC53=%02x, SEQREG9=%02x.\n", svga->crtc[0x53] & 0x18, svga->seqregs[9] & 0x80);
         if ((svga->crtc[0x53] & 0x10) || (s3->accel.advfunc_cntl & 0x20)) {
-            mem_mapping_disable(&svga->mapping);
+            vga_win.enable = 0;
             if (s3->chip >= S3_TRIO64V) {
                 if (svga->crtc[0x53] & 0x20)
-                    mem_mapping_set_addr(&s3->mmio_mapping, 0xb8000, 0x8000);
+                    s3_window_set(&mmio_win, 0xb8000, 0x8000);
                 else
-                    mem_mapping_set_addr(&s3->mmio_mapping, 0xa0000, 0x10000);
+                    s3_window_set(&mmio_win, 0xa0000, 0x10000);
             } else
-                mem_mapping_enable(&s3->mmio_mapping);
-        } else {
-            mem_mapping_disable(&s3->mmio_mapping);
+                s3_window_set(&mmio_win, 0xa0000, 0x10000);
         }
 
         /* New MMIO. */
-        if (svga->crtc[0x53] & 0x08) {
-            if (s3->linear_base)
-                mem_mapping_set_addr(&s3->new_mmio_mapping, s3->linear_base + 0x1000000, 0x20000);
-            else
-                mem_mapping_disable(&s3->new_mmio_mapping);
-        } else
-            mem_mapping_disable(&s3->new_mmio_mapping);
+        if ((svga->crtc[0x53] & 0x08) && s3->linear_base)
+            s3_window_set(&new_mmio_win, s3->linear_base + 0x1000000, 0x20000);
     }
+
+    s3_windows_apply(s3, &vga_win, &linear_win, &mmio_win, &new_mmio_win);
 }
 
 static float
@@ -12205,9 +12297,9 @@ s3_init(const device_t *info)
 
 
     mem_mapping_add(&s3->linear_mapping, 0, 0,
-                    svga_read_linear, svga_readw_linear, svga_readl_linear,
-                    svga_write_linear, svga_writew_linear, svga_writel_linear,
-                    NULL, MEM_MAPPING_EXTERNAL, &s3->svga);
+                    s3_read_linear, s3_readw_linear, s3_readl_linear,
+                    s3_write_linear, s3_writew_linear, s3_writel_linear,
+                    NULL, MEM_MAPPING_EXTERNAL, s3);
     /*It's hardcoded to 0xa0000 before the Trio64V+ and expects so*/
     if (chip >= S3_TRIO64V)
         mem_mapping_add(&s3->mmio_mapping, 0, 0,
@@ -12256,6 +12348,7 @@ s3_init(const device_t *info)
     svga->writel = s3_writel;
     mem_mapping_set_handler(&svga->mapping, s3_read, s3_readw, s3_readl, s3_write, s3_writew, s3_writel);
     mem_debug_add(s3_read, s3_write, s3_debug_ptr);
+    mem_debug_add(s3_read_linear, s3_write_linear, s3_debug_ptr_linear);
     mem_mapping_set_p(&svga->mapping, s3);
     if (s3_is_pc98(s3)) {
         svga->priv_parent = s3; /* Mono/color port decoding is inside the NEC window. */
