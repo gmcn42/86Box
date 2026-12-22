@@ -2433,10 +2433,7 @@ ide_write_data_width(ide_t *ide, const uint16_t val, unsigned width)
                 const double xfer_time = ide_get_xfer_time(ide, 512);
                 const double wait_time = seek_time + xfer_time;
                 if (ide->command == WIN_WRITE_MULTIPLE) {
-                    if (hdd[ide->hdd_num].speed_preset == 0) {
-                        ide->pending_delay = 0;
-                        ide_callback(ide);
-                    } else if ((ide->blockcount + 1) >= ide->blocksize || ide_sector_count(ide) == 1) {
+                    if ((ide->blockcount + 1) >= ide->blocksize || ide_sector_count(ide) == 1) {
                         ide_set_callback(ide, seek_time + xfer_time + ide->pending_delay);
                         ide->pending_delay = 0;
                     } else {
@@ -3008,13 +3005,8 @@ ide_writeb(uint16_t addr, uint8_t val, void *priv)
                     } else if (ide->cf)
                         ide_callback(ide);
                     else {
-                        if (hdd[ide->hdd_num].speed_preset == 0)
-                            ide_set_callback(ide, 100.0 * IDE_TIME);
-                        else {
-                            double seek_time = hdd_seek_get_time(&hdd[ide->hdd_num], (val & 0x60) ?
-                                                                 ide_get_sector(ide) : 0, HDD_OP_SEEK, 0, 0.0);
-                            ide_set_callback(ide, seek_time);
-                        }
+                        double seek_time = hdd_seek_get_time(&hdd[ide->hdd_num], (val & 0x60) ? ide_get_sector(ide) : 0, HDD_OP_SEEK, 0, 0.0);
+                        ide_set_callback(ide, seek_time);
                     }
                     break;
 
@@ -3072,11 +3064,6 @@ ide_writeb(uint16_t addr, uint8_t val, void *priv)
                                                                ide_get_sector(ide), sec_count);
                             double xfer_time = ide_get_xfer_time(ide, 512 * sec_count);
                             wait_time        = ide_dma_wait_time(seek_time, xfer_time);
-                        } else if ((val == WIN_READ_MULTIPLE) && (hdd[ide->hdd_num].speed_preset == 0) && !ide_turbo) {
-                            ide_set_callback(ide, 200.0 * IDE_TIME);
-                            ide->do_initial_read = 1;
-                            ide_async_read_start_current(ide);
-                            break;
                         } else if ((val == WIN_READ_MULTIPLE) && (ide->blocksize > 0)) {
                             sec_count = ide_sector_count(ide);
                             if (sec_count > ide->blocksize)
@@ -3328,9 +3315,7 @@ ide_read_data_width(ide_t *ide, unsigned width)
                     if (ide->cf)
                         ide_callback(ide);
                     else if (ide->command == WIN_READ_MULTIPLE) {
-                        if (hdd[ide->hdd_num].speed_preset == 0)
-                            ide_callback(ide);
-                        else if (!ide->blockcount) {
+                        if (!ide->blockcount) {
                             uint32_t cnt = ide_sector_count(ide);
                             if (cnt > ide->blocksize)
                                 cnt = ide->blocksize;
