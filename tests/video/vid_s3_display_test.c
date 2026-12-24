@@ -61,6 +61,7 @@ void io_removehandler(uint16_t base, uint16_t size, uint8_t (*inb)(uint16_t port
                       void (*outl)(uint16_t port, uint32_t val, void *priv), void *priv) { abort(); }
 void mem_mapping_enable(mem_mapping_t *map) { abort(); }
 void mem_mapping_disable(mem_mapping_t *map) { abort(); }
+void mem_mapping_gate(mem_mapping_t *map, int enable) { abort(); }
 void mem_mapping_set_addr(mem_mapping_t *map, uint32_t base, uint32_t size) { abort(); }
 void mem_mapping_set_handler(mem_mapping_t *map, uint8_t (*read_b)(uint32_t addr, void *priv),
                              uint16_t (*read_w)(uint32_t addr, void *priv),

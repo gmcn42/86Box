@@ -4233,6 +4233,10 @@ mem_mapping_recalc(uint64_t base, uint64_t size, uint32_t base_ignore)
 
     /* Walk mapping list. */
     while (map != NULL) {
+        /* The tables change: whoever mem_mapping_gate() left in them goes through a recalculation again. */
+        if (map->gated && ((o_e != 0x00000000ULL) || (((uint64_t) map->base < (base + size)) && (((uint64_t) map->base + (uint64_t) map->size) > base))))
+            map->gated = 0;
+
         /* In range? */
         if (map->enable && (uint64_t) map->base < ((uint64_t) base + (uint64_t) size) &&
             ((uint64_t) map->base + (uint64_t) map->size) > (uint64_t) base) {
@@ -4455,6 +4459,7 @@ mem_mapping_set(mem_mapping_t *map,
     map->flags   = fl;
     map->priv    = priv;
     map->next    = NULL;
+    map->gated   = 0;
 
     map->write_l_run = NULL;
 
@@ -4678,6 +4683,51 @@ void
 mem_mapping_enable(mem_mapping_t *map)
 {
     map->enable = 1;
+
+    mem_mapping_recalc(map->base, map->size, map->base_ignore);
+}
+
+/* Nothing else enabled in the granules of the mapping's range, aliases counted as everywhere. */
+static int
+mem_mapping_alone(const mem_mapping_t *map)
+{
+    const uint64_t start = (uint64_t) map->base & ~((uint64_t) MEM_GRANULARITY_MASK);
+    const uint64_t end   = ((uint64_t) map->base + map->size + MEM_GRANULARITY_MASK) & ~((uint64_t) MEM_GRANULARITY_MASK);
+
+    if (map->base_ignore)
+        return 0;
+
+    for (const mem_mapping_t *m = base_mapping; m != NULL; m = m->next) {
+        if ((m != map) && m->enable && (m->base_ignore || (((uint64_t) m->base < end) && (((uint64_t) m->base + m->size) > start))))
+            return 0;
+    }
+
+    return 1;
+}
+
+/* mem_mapping_enable() and mem_mapping_disable() for a large window that a guest switches on and
+   off at a high rate, such as a video card's linear frame buffer. If nothing else is mapped in
+   its range, it stays in the tables while disabled, and neither step touches them: its handlers,
+   a write_l_run one too, must then answer as an address nothing decodes (reads of all ones,
+   writes dropped) whenever map->enable is 0. The first recalculation that reaches its range ends
+   this. It can have no exec memory, as that is reached without a handler. */
+void
+mem_mapping_gate(mem_mapping_t *map, int enable)
+{
+    if (enable) {
+        map->enable = 1;
+        if (map->gated) {
+            map->gated = 0;
+            return;
+        }
+    } else {
+        if (map->enable && (map->exec == NULL) && mem_mapping_alone(map)) {
+            map->enable = 0;
+            map->gated  = 1;
+            return;
+        }
+        map->enable = 0;
+    }
 
     mem_mapping_recalc(map->base, map->size, map->base_ignore);
 }

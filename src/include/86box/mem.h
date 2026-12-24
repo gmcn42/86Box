@@ -213,6 +213,9 @@ typedef struct _mem_mapping_ {
        raises no SMI, interrupt or abort; for any other it returns 0. Set with
        mem_mapping_set_write_l_run(); setting the mapping or its handlers clears it. */
     uint32_t (*write_l_run)(uint32_t addr, const uint32_t *src, uint32_t n, void *priv);
+
+    /* Disabled by mem_mapping_gate() and still in the tables. */
+    int gated;
 } mem_mapping_t;
 
 /* For the memory viewer, on a video card's memory: where the byte the
@@ -544,6 +547,7 @@ extern void mem_mapping_set_exec(mem_mapping_t *, uint8_t *exec);
 extern void mem_mapping_set_mask(mem_mapping_t *, uint32_t mask);
 extern void mem_mapping_disable(mem_mapping_t *);
 extern void mem_mapping_enable(mem_mapping_t *);
+extern void mem_mapping_gate(mem_mapping_t *, int enable);
 extern void mem_mapping_recalc(uint64_t base, uint64_t size, uint32_t base_ignore);
 extern void mem_mapping_lock(void);
 extern void mem_mapping_unlock(void);
