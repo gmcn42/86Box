@@ -2086,6 +2086,13 @@ scsi_cdrom_request_sense(scsi_cdrom_t *dev, uint8_t *buffer, uint8_t alloc_lengt
         dev->unit_attention = 0;
     }
 
+    /* The sense data of a failed command is reported once: REQUEST SENSE
+       clears it as per the spec. A drive that is not ready keeps saying so:
+       NCR's CDSCSI-2.SYS sends REQUEST SENSE twice after a failed TEST UNIT
+       READY and starts over, forever, if the second one reports no sense. */
+    if (scsi_cdrom_sense_key != SENSE_NOT_READY)
+        scsi_cdrom_sense_clear(dev, GPCMD_REQUEST_SENSE);
+
     if ((dev->drv->cd_status & CD_STATUS_TRANSITION) && !scsi_cdrom_swap_in_progress(dev)) {
         scsi_cdrom_log(dev->log, "CD_STATUS_TRANSITION: scsi_cdrom_insert()\n");
         scsi_cdrom_insert((void *) dev);
