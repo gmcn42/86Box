@@ -2913,15 +2913,13 @@ gus_poll_wave(void *priv)
     }
 
     if (gus->type != GUS_INTERWAVE) {
-        /* the GF1 keeps the mix of a frame in 16 bits */
-        if (gus->out_l > 32767)
-            gus->out_l = 32767;
-        else if (gus->out_l < -32768)
-            gus->out_l = -32768;
-        if (gus->out_r > 32767)
-            gus->out_r = 32767;
-        else if (gus->out_r < -32768)
-            gus->out_r = -32768;
+        /* gf1.v limits the mix of a frame to 16 bits. Software that plays many
+           loud voices (Impulse Tracker) reaches that limit, and no real card
+           has told yet whether it is as audible there. Until one has, the mix
+           goes out at half the chip's level and is not limited before that,
+           which leaves 6 dB of headroom: the level of DOSBox-X and PicoGUS. */
+        gus->out_l /= 2;
+        gus->out_r /= 2;
     }
 
     if (update_irqs)

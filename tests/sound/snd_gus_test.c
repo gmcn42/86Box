@@ -577,6 +577,19 @@ more_voices(void)
     CHECK(frames_as_made());
 }
 
+/* The card plays the GF1's DAC words at half their level, and it does not
+   stop the sum at the chip's 16 bits: where the chip is at its limit (the
+   sums of the vectors are well past it there) the card is further out. */
+static int
+as_played(const int32_t out, const int16_t chip)
+{
+    if (chip == 32767)
+        return out > (chip / 2);
+    if (chip == -32768)
+        return out < (chip / 2);
+    return out == (chip / 2);
+}
+
 /* One voice that stands on a pair of samples (its rate is 0): the sample
    between the two, at every kind of volume and pan position, is the word
    the GF1 sends to its DAC. */
@@ -610,14 +623,14 @@ single_voices(void)
         reg8(0x00, vec->wide ? 0x04 : 0x00);
         run_frames(2);
         playing(&l, &r);
-        CHECK(l == vec->l);
-        CHECK(r == vec->r);
-        if ((l != vec->l || r != vec->r) && failures <= 20)
+        CHECK(as_played(l, vec->l));
+        CHECK(as_played(r, vec->r));
+        if ((!as_played(l, vec->l) || !as_played(r, vec->r)) && failures <= 20)
             fprintf(stderr, "   voice vector %d: %d %d, the chip %d %d\n", i, l, r, vec->l, vec->r);
     }
 }
 
-/* Fourteen voices at once: the sum, and where it stops at 16 bits. */
+/* Fourteen voices at once: the sum, also where the chip stops at 16 bits. */
 static void
 mixes(void)
 {
@@ -643,9 +656,9 @@ mixes(void)
         }
         run_frames(2);
         playing(&l, &r);
-        CHECK(l == vec->l);
-        CHECK(r == vec->r);
-        if ((l != vec->l || r != vec->r) && failures <= 20)
+        CHECK(as_played(l, vec->l));
+        CHECK(as_played(r, vec->r));
+        if ((!as_played(l, vec->l) || !as_played(r, vec->r)) && failures <= 20)
             fprintf(stderr, "   mix vector %d: %d %d, the chip %d %d\n", i, l, r, vec->l, vec->r);
     }
 }

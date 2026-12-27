@@ -34,7 +34,9 @@ high byte, and its low byte counts. It also compares what the card plays
 (samples of 8 and 16 bits, address fractions, volumes, pan positions,
 fourteen voices at once) with the words the GF1 sends to its DAC. Those come
 from nukeykt's `gf1.v` (LPC-GUS), a model of the chip traced from a die shot,
-run under Verilator (`tests/sound/snd_gus_gf1_vectors.h`). The rest of the
+run under Verilator (`tests/sound/snd_gus_gf1_vectors.h`). The card plays
+them at half their level and does not stop the sum at the chip's 16 bits, and
+the test expects that. The rest of the
 emulator is stubbed; it does not boot a machine.
 
 # Everex ISA memory
