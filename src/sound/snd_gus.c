@@ -3323,6 +3323,9 @@ gus_poll_wave(void *priv)
                 magnitude_sign = cur_lfo_invert;
             }
             cur_lfo_final = (((magnitude * cur_lfo_depth) >> 8) & 0x7f) | (magnitude_sign << 7);
+            /* a new LFO value changes what the voice plays, also at rest */
+            if (cur_lfo_final != (gus->lfo_cur_mode ? gus->lfo_freq[gus->lfo_cur_voice] : gus->lfo_vol[gus->lfo_cur_voice]))
+                gus->still &= ~(1u << gus->lfo_cur_voice);
             if (gus->lfo_cur_mode)
                 gus->lfo_freq[gus->lfo_cur_voice] = cur_lfo_final;
             else
@@ -3369,9 +3372,9 @@ gus_poll_wave(void *priv)
             rest = 1; /* the enhanced mode has switched this voice off */
         else {
             /* what changes a voice's sound from frame to frame without a
-               write to the card: the enhanced mode's LFOs, and its pan
-               offsets on their way */
-            const int moving = (gus->iw_enhanced && (gus->synth_global & 0x02)) || ((gus->synth_mode[d] & 0x20) && ((gus->l_offset[d] != gus->l_offset_final[d]) || (gus->r_offset[d] != gus->r_offset_final[d])));
+               write to the card: the enhanced mode's pan offsets on their
+               way (and its LFOs, which end a voice's rest themselves) */
+            const int moving = (gus->synth_mode[d] & 0x20) && ((gus->l_offset[d] != gus->l_offset_final[d]) || (gus->r_offset[d] != gus->r_offset_final[d]));
             /* A stopped voice is heard like a running one: it plays the
                sample it stands on, at its volume (a real UltraSound PnP
                keeps its output level when a voice is stopped). */
@@ -3494,8 +3497,10 @@ gus_poll_wave(void *priv)
                 v = (int16_t) (v * gain * vol16bit[(temp_rcur >> 10) & 4095]);
 
             if (gus->type == GUS_INTERWAVE && (gus->synth_mode[d] & 0x20)) {
-                gus->out_l += (v * vol16bit[gus->pan_l[d]]);
-                gus->out_r += (v * vol16bit[gus->pan_r[d]]);
+                /* each voice adds whole numbers, so that what it adds does
+                   not depend on the voices before it */
+                gus->out_l += (int32_t) (v * vol16bit[gus->pan_l[d]]);
+                gus->out_r += (int32_t) (v * vol16bit[gus->pan_r[d]]);
 
                 /* Auto-increment/decrement if the offset and final offset registers do not match */
                 if (gus->l_offset[d] > gus->l_offset_final[d]) {
