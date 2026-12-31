@@ -209,6 +209,7 @@ typedef struct gus_t {
     int32_t  still_all_r;
     uint32_t still_wave_end; /* the voices at rest whose next step would pass their end */
     uint32_t still_ramp_end;
+    uint32_t still_irq; /* the voices at rest that have an IRQ enabled */
 
     /* The GF1's voice IRQ (gus_gf1_irq_voice()): the kinds it holds, the
        voice, and the kinds acknowledged at 8Fh that the chip has not carried
@@ -3076,6 +3077,9 @@ static void
 gus_gf1_frame(gus_t *gus)
 {
     const uint32_t all  = (gus->voices >= 32) ? UINT32_MAX : ((1u << gus->voices) - 1);
+    /* of the voices at rest, only one with an IRQ enabled can ask, and only
+       the voice whose IRQ is held carries out an acknowledge */
+    const uint32_t care = gus->still_irq | (1u << gus->irq_voice);
     int            irqs = 0;
 
     /* every voice at rest and none that asks for an IRQ: the frame is the
@@ -3098,25 +3102,36 @@ gus_gf1_frame(gus_t *gus)
         if (gus->still & bit) {
             gus->out_l += gus->still_l[d];
             gus->out_r += gus->still_r[d];
+            if (!(care & bit))
+                continue;
             wave_end = !!(gus->still_wave_end & bit);
             ramp_end = (gus->still_ramp_end & bit) && gus_gf1_ramp_frame(gus, d);
         } else {
+            /* where a stopped address or ramp stands only counts when it
+               can ask for an IRQ */
+            const int wave_idle = (gus->ctrl[d] & 3) && !(gus->ctrl[d] & 0x20);
+            const int ramp_idle = (gus->rctrl[d] & 3) && !(gus->rctrl[d] & 0x20);
+
             gus_gf1_mix_voice(gus, d);
-            wave_end = gus_gf1_step_wave(gus, d);
+            wave_end = wave_idle ? 0 : gus_gf1_step_wave(gus, d);
             if ((gus->ctrl[d] & 3) && (gus->rctrl[d] & 3)) {
-                const int past = gus_gf1_step_ramp(gus, d);
+                const int past = ramp_idle ? 0 : gus_gf1_step_ramp(gus, d);
 
                 gus->still_l[d] = gus->out_l - l;
                 gus->still_r[d] = gus->out_r - r;
                 gus->still |= bit;
                 gus->still_wave_end = (gus->still_wave_end & ~bit) | (wave_end ? bit : 0);
                 gus->still_ramp_end = (gus->still_ramp_end & ~bit) | (past ? bit : 0);
+                gus->still_irq      = (gus->still_irq & ~bit) | (((gus->ctrl[d] | gus->rctrl[d]) & 0x20) ? bit : 0);
                 ramp_end            = past && gus_gf1_ramp_frame(gus, d);
             } else
-                ramp_end = gus_gf1_ramp_frame(gus, d) && gus_gf1_step_ramp(gus, d);
+                ramp_end = !ramp_idle && gus_gf1_ramp_frame(gus, d) && gus_gf1_step_ramp(gus, d);
         }
 
-        irqs |= gus_gf1_irq_voice(gus, d, wave_end, ramp_end);
+        /* only a voice with an IRQ enabled can ask, and only the voice whose
+           IRQ is held carries out an acknowledge */
+        if (((gus->ctrl[d] | gus->rctrl[d]) & 0x20) || (d == gus->irq_voice))
+            irqs |= gus_gf1_irq_voice(gus, d, wave_end, ramp_end);
     }
 
     if (gus->out_l > 32767)
