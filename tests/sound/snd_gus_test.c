@@ -1639,6 +1639,31 @@ midi_port(void)
     midi_byte_out();
     CHECK(port_in(0x300) == 0x02);
     CHECK(port_in(0x301) == 0x12);
+
+    /* The InterWave keeps 16 looped bytes for the reader, as a real
+       UltraSound PnP does: the 17th is lost and sets the overrun bit, which
+       the first read takes away. The test's card is a classic one, told to
+       be an InterWave for these checks. */
+    gus->type = GUS_INTERWAVE;
+    port_out(0x200, 0x2b);
+    port_out(0x300, 0x03);
+    port_out(0x300, 0x00);
+    for (int c = 0; c < 16; c++) {
+        port_out(0x301, 0x40 + c);
+        midi_byte_out();
+    }
+    CHECK(port_in(0x300) == 0x03);
+    port_out(0x301, 0x50);
+    midi_byte_out();
+    CHECK(port_in(0x300) == 0x23);
+    for (int c = 0; c < 16; c++) {
+        CHECK(port_in(0x301) == 0x40 + c);
+        CHECK(port_in(0x300) == ((c < 15) ? 0x03 : 0x02));
+    }
+    CHECK(port_in(0x301) == 0x4f);
+    port_out(0x300, 0x03);
+    port_out(0x300, 0x00);
+    gus->type = GUS_CLASSIC;
     port_out(0x200, 0x08);
 }
 

@@ -320,7 +320,7 @@ typedef struct gus_t {
     uint8_t   midi_hold;  /* the byte that waits behind it */
     int       midi_held;
     uint8_t   midi_rx;       /* the receive register */
-    uint8_t   midi_loop[16]; /* looped bytes in front of it (InterWave) */
+    uint8_t   midi_loop[15]; /* looped bytes in front of it (InterWave) */
     int       midi_loop_used;
     uint8_t midi_data;
     int     midi_r;
@@ -620,9 +620,10 @@ gus_midi_update_int_status(gus_t *gus)
 /* A byte the port has sent comes back in while the card loops its MIDI output
    to its input (mix control bit 5). A GF1 has one register for it: a byte
    that arrives while one waits there is lost and sets the overrun bit, as on
-   a real UltraSound (board 3.7). The InterWave has 16 more places in front
-   of the register (InterWave programmer's guide, "MIDI Receive FIFO and
-   Register"). */
+   a real UltraSound (board 3.7). The InterWave has a FIFO in front of the
+   register (InterWave programmer's guide, "MIDI Receive FIFO and Register"),
+   and 16 bytes wait in the two together: a real UltraSound PnP gives back
+   16 bytes of 17 it looped, with the overrun bit set by the 17th. */
 static void
 gus_midi_loop_in(gus_t *gus, const uint8_t val)
 {
