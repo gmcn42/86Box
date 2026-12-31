@@ -2455,17 +2455,19 @@ gus_read(uint16_t addr, void *priv)
     return val;
 }
 
-/* A tick of timer 1's clock; timer 2 counts every fourth. 80 us on the cards
-   with a GF1 (a real UltraSound, board 3.7: 79.97 us). The InterWave takes it
-   from its 16.9344 MHz, divided by 1344: 79.37 us, and 317.5 us for timer 2
-   (a real UltraSound PnP: 79.38 and 317.5 us). */
+/* A tick of timer 1's clock; timer 2 counts every fourth. Both chips divide
+   their own clock for the nominal 80 us. The GF1 divides its 9.8784 MHz by
+   790 (gf1.v): 79.97 us, and 319.9 us for timer 2 (a real UltraSound, board
+   3.7: 79.97 and 319.87 us). The InterWave divides its 16.9344 MHz by 1344
+   (InterWave programmer's guide, "UAT1I"): 79.37 and 317.5 us (a real
+   UltraSound PnP: 79.38 and 317.51 us). */
 static uint64_t
 gus_timer_tick(const gus_t *gus)
 {
     if (gus->type == GUS_INTERWAVE)
         return (uint64_t) ((double) TIMER_USEC * (1344.0 / 16.9344));
 
-    return TIMER_USEC * 80;
+    return (uint64_t) ((double) TIMER_USEC * (790.0 / 9.8784));
 }
 
 void

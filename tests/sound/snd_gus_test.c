@@ -1296,8 +1296,23 @@ timers(void)
     CHECK((port_in(0x206) & 0x0c) == 0x08);
     CHECK(port_in(0x208) == 0xa2);
 
+    /* The GF1 divides its 9.8784 MHz by 790 for timer 1 (gf1.v, and a real
+       UltraSound): 256 counts are 20,473 us, not 20,480. */
+    timer_start(0x00);
+    timer_start(0x80);
+    reg8(0x45, 0x00);
+    reg8(0x45, 0x04);
+    reg8(0x46, 0x00);
+    run_us(1000);
+    after_tick(&gus->timer_1);
+    timer_start(0x01);
+    run_us(20470);
+    CHECK(!(port_in(0x206) & 0x04));
+    run_us(6);
+    CHECK((port_in(0x206) & 0x0c) == 0x04);
+
     /* The InterWave's timers count 79.37 and 317.5 us, as a real UltraSound
-       PnP's do: 256 counts are 20,317 and 81,270 us (20,480 and 81,920 on a
+       PnP's do: 256 counts are 20,317 and 81,270 us (20,473 and 81,892 on a
        GF1). The test's card is a classic one, told to be an InterWave for
        these checks; its output is left alone meanwhile (the codec behind an
        InterWave is not in the test). */
