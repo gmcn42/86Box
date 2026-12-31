@@ -2966,7 +2966,7 @@ gus_gf1_mix_voice(gus_t *gus, const int d)
    increment on one frame in 1, 8, 64 or 512 of its frame counter, and which
    one depends on the voice number. The InterWave adds that fraction of it
    on every frame, in bits below the 12 of the volume. */
-static int
+static inline __attribute__((always_inline)) int
 gus_step_wave(gus_t *gus, const int d, const uint64_t inc, const uint64_t mask)
 {
     const uint64_t lo   = gus->start[d] & mask;
@@ -3008,7 +3008,7 @@ gus_gf1_ramp_frame(const gus_t *gus, const int d)
 
 /* The volume is 12 bits with 10 bits below them (rcur); keep says which of
    those the chip has. */
-static int
+static inline __attribute__((always_inline)) int
 gus_step_ramp(gus_t *gus, const int d, const int inc, const int keep)
 {
     const int vol  = gus->rcur[d] & keep;
