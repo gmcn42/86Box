@@ -196,6 +196,15 @@ typedef struct gus_t {
     int32_t out_l;
     int32_t out_r;
 
+    /* The GF1's voices at rest and what each adds to a frame (gus_gf1_frame()),
+       and the frame of the voices in still_all when all of them are at rest. */
+    uint32_t still;
+    int32_t  still_l[32];
+    int32_t  still_r[32];
+    uint32_t still_all;
+    int32_t  still_all_l;
+    int32_t  still_all_r;
+
     int16_t buffer[2][SOUNDBUFLEN];
     int     pos;
 
@@ -712,6 +721,9 @@ gus_write(uint16_t addr, uint8_t val, void *priv)
     uint8_t    mixer_lr;
 
     uint8_t reset_old = gus->reset;
+
+    /* any write may change what a voice at rest plays (gus_gf1_frame()) */
+    gus->still = 0;
 
     gus_log(gus->log, "GUS write: port = %04X, val = %02X\n", addr, val);
 
@@ -2828,11 +2840,34 @@ gus_gf1_step_voice(gus_t *gus, const int d)
 static void
 gus_gf1_frame(gus_t *gus)
 {
-    int irqs = 0;
+    const uint32_t all  = (gus->voices >= 32) ? UINT32_MAX : ((1u << gus->voices) - 1);
+    int            irqs = 0;
+
+    /* every voice at rest: the frame is the one before it */
+    if (gus->still_all && (gus->still == gus->still_all)) {
+        gus->out_l = gus->still_all_l;
+        gus->out_r = gus->still_all_r;
+        return;
+    }
 
     for (int d = 0; d < gus->voices; d++) {
+        const int32_t l = gus->out_l;
+        const int32_t r = gus->out_r;
+
+        /* a voice at rest adds the same until the guest writes to the card */
+        if (gus->still & (1u << d)) {
+            gus->out_l += gus->still_l[d];
+            gus->out_r += gus->still_r[d];
+            continue;
+        }
+
         gus_gf1_mix_voice(gus, d);
-        irqs |= gus_gf1_step_voice(gus, d);
+        if ((gus->ctrl[d] & 3) && (gus->rctrl[d] & 3)) {
+            gus->still_l[d] = gus->out_l - l;
+            gus->still_r[d] = gus->out_r - r;
+            gus->still |= 1u << d;
+        } else
+            irqs |= gus_gf1_step_voice(gus, d);
     }
 
     if (gus->out_l > 32767)
@@ -2843,6 +2878,10 @@ gus_gf1_frame(gus_t *gus)
         gus->out_r = 32767;
     else if (gus->out_r < -32768)
         gus->out_r = -32768;
+
+    gus->still_all   = (gus->still == all) ? all : 0;
+    gus->still_all_l = gus->out_l;
+    gus->still_all_r = gus->out_r;
 
     if (irqs)
         gus_update_int_status(gus);
@@ -4173,6 +4212,7 @@ gus_reset(void *priv)
 
     gus->out_l       = 0;
     gus->out_r       = 0;
+    gus->still       = 0;
     gus->frame_wr    = 0;
     gus->frame_rd    = 0;
     gus->frame_hpos  = 0;
