@@ -800,6 +800,14 @@ gus_write(uint16_t addr, uint8_t val, void *priv)
     else
         port = addr & 0xf0f;
 
+    /* A write may change what a voice at rest plays (gus_gf1_frame()): one
+       to a voice's own registers (00h to 0Dh) that voice, the voice and
+       register selects none, any other write all of them. */
+    if (((port == 0x304) || (port == 0x305)) && (gus->global <= 0x0d))
+        gus->still &= ~(1u << gus->voice);
+    else if ((port != 0x302) && (port != 0x303))
+        gus->still = 0;
+
     /* InterWave can swap the MIDI control/status and MIDI TX/RX ports */
     if (gus->type == GUS_INTERWAVE && (gus->iveri & 0x02) && (port == 0x300 || port == 0x301))
         port ^= 0x001;
