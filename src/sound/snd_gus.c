@@ -12,11 +12,13 @@
  *          Miran Grca, <mgrca8@gmail.com>
  *          win2kgamer
  *          mr b0nk 500, <b0nk@b0nk.xyz>
+ *          Andreas Zdziarstek (https://github.com/gmcn42)
  *
  *          Copyright 2010-2020 Sarah Walker.
  *          Copyright 2016-2025 Miran Grca.
  *          Copyright      2026 win2kgamer
  *          Copyright      2026 mr b0nk 500
+ *          Copyright      2026 Andreas Zdziarstek
  */
 
 
