@@ -2475,6 +2475,19 @@ gus_read(uint16_t addr, void *priv)
     return val;
 }
 
+/* A tick of timer 1's clock; timer 2 counts every fourth. 80 us on the cards
+   with a GF1 (a real UltraSound, board 3.7: 79.97 us). The InterWave takes it
+   from its 16.9344 MHz, divided by 1344: 79.37 us, and 317.5 us for timer 2
+   (a real UltraSound PnP: 79.38 and 317.5 us). */
+static uint64_t
+gus_timer_tick(const gus_t *gus)
+{
+    if (gus->type == GUS_INTERWAVE)
+        return (uint64_t) ((double) TIMER_USEC * (1344.0 / 16.9344));
+
+    return TIMER_USEC * 80;
+}
+
 void
 gus_poll_timer_1(void *priv)
 {
@@ -2486,7 +2499,7 @@ gus_poll_timer_1(void *priv)
        start is not in the timer yet, and a timer that was stopped starts
        over. A real UltraSound (board 3.7), and the InterWave programmer's
        guide ("UADR", "UAT1I"). */
-    timer_advance_u64(&gus->timer_1, (uint64_t) (TIMER_USEC * 80));
+    timer_advance_u64(&gus->timer_1, gus_timer_tick(gus));
     if (gus->t1on) {
         gus->t1++;
         if (gus->t1 > 0xFF) {
@@ -2513,7 +2526,7 @@ gus_poll_timer_2(void *priv)
 {
     gus_t *gus = (gus_t *) priv;
 
-    timer_advance_u64(&gus->timer_2, (uint64_t) (TIMER_USEC * 320));
+    timer_advance_u64(&gus->timer_2, 4 * gus_timer_tick(gus));
     if (gus->t2on) {
         gus->t2++;
         if (gus->t2 > 0xFF) {
