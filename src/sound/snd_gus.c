@@ -229,18 +229,15 @@ typedef struct gus_t {
     int      frame_same;  /* consecutive frames like the one before them */
     double   frame_phase; /* where the source is between two frames */
 
-    /* The output of the cards with a GF1 (gus_out_get()): the steps between
-       the DAC's words that are still inside the kernel, the level before
-       them, the word that stands now and the time to the next one. */
-#define GUS_OUT_EDGES 64
-    struct {
-        float l;
-        float r;
-        float part; /* where in the step response it is: table entry and what is beyond it */
-        int   at;
-    } out_edge[GUS_OUT_EDGES];
-    int    out_edges;
-    int    out_first;
+    /* The output of the cards with a GF1 (gus_out_get()): what the steps
+       between the DAC's words add to the source's next samples, the steps
+       that have settled by each of them, the level of the settled ones, the
+       word that stands now and the time to the next one. */
+#define GUS_OUT_LEN 56 /* source samples until a step has settled */
+    float  out_add[2][2 * GUS_OUT_LEN];
+    float  out_settle[2][2 * GUS_OUT_LEN];
+    int    out_at;
+    int    out_live; /* source samples until the last step has settled */
     double out_base[2];
     float  out_word[2];
     double out_next;
@@ -248,7 +245,18 @@ typedef struct gus_t {
     /* Its low-cut: the last input and output per side. */
     double lowcut_in[2];
     double lowcut_out[2];
-    int    dac_direct; /* the source gets the DAC's words as they are (the unit test reads them) */
+    double lowcut_keep;
+
+    /* What gus_update() keeps between calls: the source's rate and the timer's
+       unit, one source sample in timer units, and in out_ratio the frame of
+       out_latch timer units in source samples. */
+    double   src_rate;
+    uint64_t src_usec;
+    uint64_t src_latch;
+    uint64_t out_latch;
+    double   out_ratio;
+
+    int dac_direct; /* the source gets the DAC's words as they are (the unit test reads them) */
 
     uint8_t *ram;
     uint8_t *rom;
@@ -2488,10 +2496,12 @@ gus_frame_get(gus_t *gus, const uint64_t src_latch, double *l, double *r)
 #define GUS_OUT_HZ    16100.0
 #define GUS_OUT_Q     0.53
 #define GUS_OUT_AHEAD 24 /* source samples the band limit reaches ahead of a step */
-#define GUS_OUT_LEN   56 /* source samples until a step has settled */
 #define GUS_OUT_STEPS 64 /* table entries to the source sample */
 
-static float gus_out_step[(GUS_OUT_LEN * GUS_OUT_STEPS) + 2];
+/* One row per place of the step between two source samples: the response at
+   the GUS_OUT_LEN samples from there on. The last row is the first one a
+   sample later. */
+static float gus_out_step[GUS_OUT_STEPS + 1][GUS_OUT_LEN];
 static int   gus_out_step_ready;
 
 static void
@@ -2537,10 +2547,12 @@ gus_out_init(const double rate)
             if (k >= 0)
                 acc += band[j] * low[k];
         }
-        gus_out_step[i] = (float) (acc / sum);
+        if (i < count)
+            gus_out_step[i % GUS_OUT_STEPS][i / GUS_OUT_STEPS] = (float) (acc / sum);
+        if (!(i % GUS_OUT_STEPS) && (i > 0))
+            gus_out_step[GUS_OUT_STEPS][(i / GUS_OUT_STEPS) - 1] = (float) (acc / sum);
     }
-    gus_out_step[count + 1] = gus_out_step[count];
-    gus_out_step_ready      = 1;
+    gus_out_step_ready = 1;
 
     free(low);
     free(band);
@@ -2551,11 +2563,9 @@ gus_out_init(const double rate)
 static void
 gus_out_get(gus_t *gus, const uint64_t src_latch, double *l, double *r)
 {
-    float sum_l = 0.0f;
-    float sum_r = 0.0f;
-
-    /* A frame whose time has come is a step from the word before it. One
-       that is not made yet starts when it comes. */
+    /* A frame whose time has come is a step from the word before it: it adds
+       its response to the samples from this one on, and belongs to the level
+       after them. One that is not made yet starts when it comes. */
     gus->out_next -= 1.0;
     while ((gus->out_next <= 0.0) && (gus->frame_rd != gus->frame_wr)) {
         const float    in_l  = gus->frame_fifo[gus->frame_rd % GUS_FRAME_FIFO].l;
@@ -2565,50 +2575,68 @@ gus_out_get(gus_t *gus, const uint64_t src_latch, double *l, double *r)
         gus->frame_rd++;
         if ((in_l != gus->out_word[0]) || (in_r != gus->out_word[1])) {
             /* how long ago the step was, in table entries */
-            const double pos = -gus->out_next * (double) GUS_OUT_STEPS;
-            int          at;
+            const double pos    = -gus->out_next * (double) GUS_OUT_STEPS;
+            const int    at     = (int) pos;
+            const int    first  = at / GUS_OUT_STEPS;
+            const float  part   = (float) (pos - (double) at);
+            const float  step_l = in_l - gus->out_word[0];
+            const float  step_r = in_r - gus->out_word[1];
 
-            if (gus->out_edges == GUS_OUT_EDGES) {
-                /* cannot happen while a frame is as long as a source sample or longer */
-                gus->out_base[0] += (double) gus->out_edge[gus->out_first].l;
-                gus->out_base[1] += (double) gus->out_edge[gus->out_first].r;
-                gus->out_first = (gus->out_first + 1) % GUS_OUT_EDGES;
-                gus->out_edges--;
+            if (first >= GUS_OUT_LEN) {
+                gus->out_base[0] += (double) step_l;
+                gus->out_base[1] += (double) step_r;
+            } else {
+                const int count            = GUS_OUT_LEN - first;
+                const float *restrict row  = &gus_out_step[at % GUS_OUT_STEPS][first];
+                const float *restrict next = &gus_out_step[(at % GUS_OUT_STEPS) + 1][first];
+                float *restrict add_l      = &gus->out_add[0][gus->out_at];
+                float *restrict add_r      = &gus->out_add[1][gus->out_at];
+
+                for (int i = 0; i < count; i++) {
+                    const float step = row[i] + ((next[i] - row[i]) * part);
+
+                    add_l[i] += step_l * step;
+                    add_r[i] += step_r * step;
+                }
+                gus->out_settle[0][gus->out_at + count] += step_l;
+                gus->out_settle[1][gus->out_at + count] += step_r;
+                if (gus->out_live <= count)
+                    gus->out_live = count + 1;
             }
-            at                     = (gus->out_first + gus->out_edges) % GUS_OUT_EDGES;
-            gus->out_edge[at].l    = in_l - gus->out_word[0];
-            gus->out_edge[at].r    = in_r - gus->out_word[1];
-            gus->out_edge[at].at   = (int) pos;
-            gus->out_edge[at].part = (float) (pos - (double) (int) pos);
-            gus->out_edges++;
             gus->out_word[0] = in_l;
             gus->out_word[1] = in_r;
         }
-        gus->out_next += (double) latch / (double) src_latch;
+        if (latch != gus->out_latch) {
+            gus->out_latch = latch;
+            gus->out_ratio = (double) latch / (double) src_latch;
+        }
+        gus->out_next += gus->out_ratio;
     }
     if (gus->out_next < 0.0)
         gus->out_next = 0.0;
 
-    /* the oldest steps have settled and are part of the level */
-    while (gus->out_edges && (gus->out_edge[gus->out_first].at >= (GUS_OUT_LEN * GUS_OUT_STEPS))) {
-        gus->out_base[0] += (double) gus->out_edge[gus->out_first].l;
-        gus->out_base[1] += (double) gus->out_edge[gus->out_first].r;
-        gus->out_first = (gus->out_first + 1) % GUS_OUT_EDGES;
-        gus->out_edges--;
+    /* no step is on its way: the level is all there is */
+    if (!gus->out_live) {
+        *l = gus->out_base[0];
+        *r = gus->out_base[1];
+        return;
     }
+    gus->out_live--;
 
-    for (int i = 0; i < gus->out_edges; i++) {
-        const int   e    = (gus->out_first + i) % GUS_OUT_EDGES;
-        const int   at   = gus->out_edge[e].at;
-        const float step = gus_out_step[at] + ((gus_out_step[at + 1] - gus_out_step[at]) * gus->out_edge[e].part);
+    gus->out_base[0] += (double) gus->out_settle[0][gus->out_at];
+    gus->out_base[1] += (double) gus->out_settle[1][gus->out_at];
+    *l = gus->out_base[0] + (double) gus->out_add[0][gus->out_at];
+    *r = gus->out_base[1] + (double) gus->out_add[1][gus->out_at];
 
-        sum_l += gus->out_edge[e].l * step;
-        sum_r += gus->out_edge[e].r * step;
-        gus->out_edge[e].at = at + GUS_OUT_STEPS;
+    if (++gus->out_at == GUS_OUT_LEN) {
+        for (int side = 0; side < 2; side++) {
+            memcpy(gus->out_add[side], &gus->out_add[side][GUS_OUT_LEN], GUS_OUT_LEN * sizeof(float));
+            memset(&gus->out_add[side][GUS_OUT_LEN], 0x00, GUS_OUT_LEN * sizeof(float));
+            memcpy(gus->out_settle[side], &gus->out_settle[side][GUS_OUT_LEN], GUS_OUT_LEN * sizeof(float));
+            memset(&gus->out_settle[side][GUS_OUT_LEN], 0x00, GUS_OUT_LEN * sizeof(float));
+        }
+        gus->out_at = 0;
     }
-
-    *l = gus->out_base[0] + (double) sum_l;
-    *r = gus->out_base[1] + (double) sum_r;
 }
 
 /* The output of a card with a GF1 is coupled through capacitors, which take
@@ -2636,24 +2664,36 @@ gus_lowcut(gus_t *gus, const int side, const double in, const double keep)
 static void
 gus_update(gus_t *gus)
 {
-    const double   rate      = (double) sound_source_get_rate(gus->src_snd);
-    const uint64_t src_latch = (uint64_t) ((double) TIMER_USEC * (1000000.0 / rate));
-    const int      card      = (gus->type != GUS_INTERWAVE) && !gus->dac_direct;
-    const double   keep      = exp((-2.0 * M_PI * GUS_LOWCUT_HZ) / rate);
+    const double rate = (double) sound_source_get_rate(gus->src_snd);
+    const int    card = (gus->type != GUS_INTERWAVE) && !gus->dac_direct;
 
     if (card && !gus_out_step_ready)
         gus_out_init(rate);
+    /* what follows from the source's rate and the timer's unit is kept between calls */
+    if ((rate != gus->src_rate) || (TIMER_USEC != gus->src_usec)) {
+        gus->src_rate    = rate;
+        gus->src_usec    = TIMER_USEC;
+        gus->src_latch   = (uint64_t) ((double) TIMER_USEC * (1000000.0 / rate));
+        gus->lowcut_keep = exp((-2.0 * M_PI * GUS_LOWCUT_HZ) / rate);
+        gus->out_latch   = 0;
+    }
 
     for (; gus->pos < SOUND_CLOCK(gus->clock, sound_pos_global); gus->pos++) {
         double l;
         double r;
 
         if (card) {
-            gus_out_get(gus, src_latch, &l, &r);
-            l = gus_lowcut(gus, 0, l, keep);
-            r = gus_lowcut(gus, 1, r, keep);
+            gus_out_get(gus, gus->src_latch, &l, &r);
+            /* at rest: the level stands and the low-cut has let it go */
+            if ((l == gus->lowcut_in[0]) && (r == gus->lowcut_in[1]) && (gus->lowcut_out[0] == 0.0) && (gus->lowcut_out[1] == 0.0)) {
+                gus->buffer[0][gus->pos] = 0;
+                gus->buffer[1][gus->pos] = 0;
+                continue;
+            }
+            l = gus_lowcut(gus, 0, l, gus->lowcut_keep);
+            r = gus_lowcut(gus, 1, r, gus->lowcut_keep);
         } else
-            gus_frame_get(gus, src_latch, &l, &r);
+            gus_frame_get(gus, gus->src_latch, &l, &r);
 
         if (l < -32768.0)
             gus->buffer[0][gus->pos] = -32768;
@@ -4218,9 +4258,11 @@ gus_reset(void *priv)
     gus->frame_hpos  = 0;
     gus->frame_same  = 0;
     gus->frame_phase = 0.0;
-    gus->out_edges   = 0;
-    gus->out_first   = 0;
+    gus->out_at      = 0;
+    gus->out_live    = 0;
     gus->out_next    = 0.0;
+    memset(gus->out_add, 0x00, sizeof(gus->out_add));
+    memset(gus->out_settle, 0x00, sizeof(gus->out_settle));
     memset(gus->out_base, 0x00, sizeof(gus->out_base));
     memset(gus->out_word, 0x00, sizeof(gus->out_word));
     memset(gus->lowcut_in, 0x00, sizeof(gus->lowcut_in));
