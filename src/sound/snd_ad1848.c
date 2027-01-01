@@ -1678,7 +1678,8 @@ cs4231a_irq_poll(void *priv)
 
     if (ad1848->irq_timer_count < 0) {
         ad1848_log("Firing timer IRQ\n");
-        ad1848_irq(ad1848, 1);
+        /* the InterWave's interrupt enable (I10 bit 1) gates the line */
+        ad1848_irq(ad1848, (ad1848->type != AD1848_TYPE_INTERWAVE) || (ad1848->regs[10] & 0x02));
         ad1848_log("Setting timer interrupt bit in I24\n");
         ad1848->regs[24] |= 0x40;
         ad1848_log("Setting global interrupt bit in Status\n");
