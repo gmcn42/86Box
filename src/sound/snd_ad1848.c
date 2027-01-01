@@ -664,7 +664,14 @@ ad1848_write(uint16_t addr, uint8_t val, void *priv)
                         ad1848->adpcm_step_index[0] = ad1848->adpcm_step_index[1] = 0;
                         ad1848->rec_dma_ff = 0;
                         memset(ad1848->record_buffer, 0, sizeof(ad1848->record_buffer));
-                        if (ad1848_rec_latch(ad1848))
+                        /* The InterWave's ADC has its first sample a
+                           fraction of a period after the enable: on a real
+                           UltraSound PnP a record count of N interrupts
+                           N + 0.03 to N + 0.18 periods after it, and every
+                           N + 1 from there. */
+                        if (ad1848->type == AD1848_TYPE_INTERWAVE)
+                            timer_set_delay_u64(&ad1848->rec_timer_count, ad1848_rec_latch(ad1848) ? (ad1848_rec_latch(ad1848) >> 3) : TIMER_USEC);
+                        else if (ad1848_rec_latch(ad1848))
                             timer_set_delay_u64(&ad1848->rec_timer_count, ad1848_rec_latch(ad1848));
                         else
                             timer_set_delay_u64(&ad1848->rec_timer_count, TIMER_USEC);

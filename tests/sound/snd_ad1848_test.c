@@ -861,6 +861,33 @@ interwave_timing(void)
     CHECK(abs(timer_irq_us(99, 0) - 993) <= 2);
     CHECK(abs(timer_irq_us(9, 0) - 99) <= 2);
 
+    /* Recording at 8 kHz with a count of 149: the first interrupt 149.03 to
+       149.18 periods after the enable on the card (18,629 to 18,648 us),
+       the next ones 150 periods apart (18,752 us). */
+    set_mode(2);
+    wr(8, 0x00, 1);
+    wr(28, 0x00, 1);
+    wr(9, 0x04, 1);
+    wr(31, 149, 0);
+    wr(30, 0, 0);
+    ad1848_write(2, 0x00, &codec);
+    wr(9, 0x06, 0);
+    for (int n = 0; n < 2; n++) {
+        int us = 0;
+
+        while (!(ad1848_read(2, &codec) & 0x01) && (us < 40000)) {
+            run_us(5.0);
+            us += 5;
+        }
+        ad1848_write(2, 0x00, &codec);
+        if (n == 0)
+            CHECK((us >= 18625) && (us <= 18655));
+        else
+            CHECK((us >= 18745) && (us <= 18760));
+    }
+    wr(9, 0x04, 0);
+    ad1848_write(2, 0x00, &codec);
+
     /* The variable frequency (mode 3, I17 bit 2): the crystal over 16 x (48 +
        I29), from the write on, with no write to I8 needed. The card plays at
        it within 0.15 %. With the bit clear I29 does nothing. */
