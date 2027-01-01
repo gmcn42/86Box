@@ -155,6 +155,34 @@ ad1848_update_cd_vol(UNUSED(ad1848_t *ad1848))
 {
 }
 
+/* The lines the board gives its codec. */
+static int test_codec_irq;
+
+void
+ad1848_setirq(UNUSED(ad1848_t *ad1848), int irq)
+{
+    test_codec_irq = irq;
+}
+
+void
+ad1848_setdma(UNUSED(ad1848_t *ad1848), UNUSED(int dma))
+{
+}
+
+void
+ad1848_setdma2(UNUSED(ad1848_t *ad1848), UNUSED(int dma))
+{
+}
+
+/* The NMIs the card asked for. */
+static int test_nmis;
+
+void
+nmi_raise(void)
+{
+    test_nmis++;
+}
+
 /* The IRQ lines, a bit each. */
 static uint16_t test_irq_lines;
 
@@ -326,9 +354,6 @@ void ad1848_init(ad1848_t *ad1848, uint8_t type) { abort(); }
 void ad1848_line_gain(void *priv, double *l, double *r) { abort(); }
 uint8_t ad1848_read(uint16_t addr, void *priv) { abort(); }
 void ad1848_set_cd_audio_channel(void *priv, int channel) { abort(); }
-void ad1848_setdma(ad1848_t *ad1848, int dma) { abort(); }
-void ad1848_setdma2(ad1848_t *ad1848, int dma) { abort(); }
-void ad1848_setirq(ad1848_t *ad1848, int irq) { abort(); }
 void ad1848_set_source(ad1848_t *ad1848, void *src) { abort(); }
 void ad1848_speed_changed(ad1848_t *ad1848) { abort(); }
 void ad1848_update(ad1848_t *ad1848) { abort(); }
@@ -358,7 +383,6 @@ void *isapnp_add_card(uint8_t *rom, uint16_t rom_size, void (*config_changed)(ui
 void log_close(void *priv) { abort(); }
 void midi_in_handler(int set, void (*msg)(void *priv, uint8_t *msg, uint32_t len), int (*sysex)(void *priv, uint8_t *buffer, uint32_t len, int abort), int (*remain)(void *priv), void *priv) { abort(); }
 void mpu401_init(mpu_t *mpu, uint16_t addr, int irq, int mode, int receive_input) { abort(); }
-void nmi_raise(void) { abort(); }
 FILE *rom_fopen(const char *fn, char *mode) { abort(); }
 int rom_present(const char *fn) { abort(); }
 void sb_dsp_init(sb_dsp_t *dsp, int type, int subtype, void *parent) { abort(); }
@@ -2873,8 +2897,11 @@ interwave_emulation(void)
 
     card_reset();
     card_is_interwave();
+    /* what the Plug and Play configuration does: IRQ 7 and IRQ 11 */
     gus->irq      = 7;
     gus->irq_midi = 11;
+    gus->irq2     = 11;
+    gus->irq_ctrl = 0x2c;
     port_out(0x200, 0x08);
     reg8(0x45, 0x00);
     emu_clear();
@@ -3061,8 +3088,64 @@ interwave_emulation(void)
     /* the addresses follow 59h */
     reg8(0x59, (compat & 0xf0) | 0x0f);
     CHECK((test_gp_count == 2) && (test_gp_ports[0] == 0x3a0) && (test_gp_ports[1] == 0x3a1));
-    reg8(0x59, compat);
     port_out(0x20f, 0x00);
+
+    /* The interrupt control register with its line selections locked (59h
+       bit 4 clear): the selections stay, bit 7 is taken, and the emulation
+       interrupts go to NMI and not to the IRQ. Gravis' IWSBOS sets the card
+       up this way and then tests its NMI handler with a write to 2x6 (the
+       programmer's guide, "ICMPTI" and "UICI"). */
+    reg8(0x59, 0x0f);
+    port_out(0x200, 0x48);
+    /* the card, its selections 04h: 1Bh reads 04h, 5Bh 44h, 9Bh 84h, DBh C4h */
+    port_out(0x20b, 0x1b);
+    CHECK(port_in(0x20b) == 0x2c);
+    port_out(0x20b, 0x5b);
+    CHECK(port_in(0x20b) == 0x6c);
+    port_out(0x20b, 0x9b);
+    CHECK(port_in(0x20b) == 0xac);
+    port_out(0x20b, 0xdb);
+    CHECK(port_in(0x20b) == 0xec);
+    port_out(0x20b, 0xc4);
+    CHECK((port_in(0x20b) == 0xec) && (test_codec_irq == 7));
+    port_out(0x200, 0x08);
+    test_nmis = 0;
+    reg8(0x45, 0x20);
+    port_out(0x206, 0x01);
+    CHECK((test_nmis == 1) && (port_in(0x206) == 0x10) && (port_in(0x208) == 0x08) && !test_irq_lines);
+    reg8(0x45, 0x00);
+    /* the MIDI port is with channel 1 now (bit 6) */
+    port_out(0x300, 0x20);
+    CHECK(test_irq_lines == (1 << 7));
+    port_out(0x300, 0x03);
+    port_out(0x300, 0x00);
+    /* and back */
+    port_out(0x200, 0x48);
+    port_out(0x20b, 0x07);
+    CHECK(port_in(0x20b) == 0x2c);
+    port_out(0x200, 0x08);
+    reg8(0x45, 0x20);
+    port_out(0x206, 0x01);
+    CHECK((test_nmis == 1) && emu_state(0x10, 0x08, 0x03, 1));
+    reg8(0x45, 0x00);
+    port_out(0x300, 0x20);
+    CHECK(test_irq_lines == (1 << 11));
+    port_out(0x300, 0x03);
+    port_out(0x300, 0x00);
+    /* the DMA control register the same way */
+    port_out(0x20b, 0x47);
+    CHECK((port_in(0x20b) & 0xc0) == 0x40);
+    port_out(0x20b, 0x07);
+    CHECK((port_in(0x20b) & 0xc0) == 0x00);
+    /* with the bit set all of a write is taken (the card: 1Bh reads 1Bh) */
+    reg8(0x59, 0x1f);
+    port_out(0x200, 0x48);
+    port_out(0x20b, 0x1b);
+    CHECK(port_in(0x20b) == 0x1b);
+    port_out(0x20b, 0x2c);
+    CHECK(port_in(0x20b) == 0x2c);
+    port_out(0x200, 0x08);
+    reg8(0x59, compat);
     gus->type = GUS_CLASSIC;
     card_reset();
 }

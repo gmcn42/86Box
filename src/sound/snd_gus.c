@@ -482,6 +482,17 @@ static int gus_gf1_irqs[8]  = { -1, 2, 5, 3, 7, 11, 12, 15 };
 static int gus_midi_irqs[8] = { -1, 2, 5, 3, 7, 11, 12, 15 };
 static int gus_dmas[8]      = { -1, 1, 3, 5, 6, 7, -1, -1 };
 
+/* A DMA channel by its code in the DMA control register. The InterWave has
+   DMA 0 as code 6 (the programmer's guide, "UDCI"). */
+static int
+gus_dma_of(const gus_t *gus, const uint8_t code)
+{
+    if ((gus->type == GUS_INTERWAVE) && ((code & 7) == 6))
+        return 0;
+
+    return gus_dmas[code & 7];
+}
+
 int gusfreqs[] = {
     44100, 41160, 38587, 36317, 34300, 32494, 30870, 29400, 28063, 26843, 25725, 24696,
     23746, 22866, 22050, 21289, 20580, 19916, 19293
@@ -1880,8 +1891,13 @@ gus_write(uint16_t addr, uint8_t val, void *priv)
         case 0x20b:
             switch (gus->reg_ctrl & 0x07) {
                 case 0:
+                    /* With 59h bit 4 clear the InterWave does not take
+                       the line selections (bits 5-0) of these two
+                       registers; bits 7 and 6 it takes (the programmer's
+                       guide, "ICMPTI"). Gravis' IWSBOS sends the emulation
+                       interrupts to NMI that way. */
                     if (gus->type == GUS_INTERWAVE && !(gus->compat & 0x10))
-                        break;
+                        val = (val & 0xc0) | (((gus->latch_enable & 0x40) ? gus->irq_ctrl : gus->dma_ctrl) & 0x3f);
                     if (gus->latch_enable & 0x40) {
                         gus->irq_ctrl = val;
                         gus->irq = gus_gf1_irqs[val & 7];
@@ -1907,15 +1923,15 @@ gus_write(uint16_t addr, uint8_t val, void *priv)
 
                     } else {
                         gus->dma_ctrl = val;
-                        gus->dma = gus_dmas[val & 7];
+                        gus->dma = gus_dma_of(gus, val);
 
                         if (val & 0x40) {
                             if (gus->dma == -1)
-                                gus->dma = gus->dma2 = gus_dmas[(val >> 3) & 7];
+                                gus->dma = gus->dma2 = gus_dma_of(gus, val >> 3);
                             else
                                 gus->dma2 = gus->dma;
                         } else
-                            gus->dma2 = gus_dmas[(val >> 3) & 7];
+                            gus->dma2 = gus_dma_of(gus, val >> 3);
 
                         gus_log(gus->log, "GUS DMA changed: New DMA1 = %i, New DMA2 = %i\n", gus->dma, gus->dma2);
                         gus_log(gus->log, "GUS DMA register val = %02X\n", val);
@@ -1928,11 +1944,14 @@ gus_write(uint16_t addr, uint8_t val, void *priv)
                                 ad1848_setdma2(&gus->ad1848, 4);
                         }
 
-                        /* Bit 7 of this register fires/clears the secondary IRQ when in combine IRQs mode */
-                        if (val & 0x80)
-                            picint(1 << gus->irq2);
-                        else
-                            picintc(1 << gus->irq2);
+                        /* Bit 7 of this register fires/clears the secondary IRQ when in combine IRQs mode
+                           (on the InterWave in that mode alone: the programmer's guide, "UDCI") */
+                        if ((gus->irq2 != -1) && ((gus->type != GUS_INTERWAVE) || (gus->irq_ctrl & 0x40))) {
+                            if (val & 0x80)
+                                picint(1 << gus->irq2);
+                            else
+                                picintc(1 << gus->irq2);
+                        }
                     }
                     break;
                 case 1:
