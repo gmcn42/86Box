@@ -392,6 +392,7 @@ typedef struct gus_t {
 #define GUS_AUX1_TAPS 512    /* the longest filter: a record rate a tenth of the frame rate */
     uint64_t aux1_rec_latch; /* the record and frame periods the filter is for */
     uint64_t aux1_frame_latch;
+    int      aux1_kept; /* the words are kept: the codec records */
     int      aux1_taps; /* 0: the ADC gets the words as they are */
     int      aux1_pos;
     float    aux1_hist[2][2 * GUS_AUX1_TAPS]; /* per side, each word written twice */
@@ -3669,8 +3670,12 @@ gus_poll_wave(void *priv)
         else
             gus_iw_frame(gus);
     }
-    if (gus->type == GUS_INTERWAVE)
-        gus_iw_aux1_frame(gus);
+    if (gus->type == GUS_INTERWAVE) {
+        if (gus->ad1848.rec_enable)
+            gus_iw_aux1_frame(gus);
+        else
+            gus->aux1_kept = 0;
+    }
 }
 
 /* The InterWave's frame. Voices at rest are kept as on the GF1
@@ -4033,6 +4038,12 @@ iw_record_aa_step(ad1848_t *ad1848, int ch, double x)
 static void
 gus_iw_aux1_frame(gus_t *gus)
 {
+    /* kept while the codec records only: nothing of an earlier recording is
+       in the filter when one starts */
+    if (!gus->aux1_kept) {
+        memset(gus->aux1_hist, 0x00, sizeof(gus->aux1_hist));
+        gus->aux1_kept = 1;
+    }
     gus->aux1_hist[0][gus->aux1_pos] = gus->aux1_hist[0][gus->aux1_pos + GUS_AUX1_TAPS] = (float) gus->out_l;
     gus->aux1_hist[1][gus->aux1_pos] = gus->aux1_hist[1][gus->aux1_pos + GUS_AUX1_TAPS] = (float) gus->out_r;
 
