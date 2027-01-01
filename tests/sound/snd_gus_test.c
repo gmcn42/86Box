@@ -219,6 +219,23 @@ dma_channel_read(UNUSED(int channel))
     return val;
 }
 
+/* DMA from the card: the words the PC got, and how many it wants. */
+static uint16_t test_dma_got[16];
+static int      test_dma_got_count;
+static int      test_dma_want;
+
+int
+dma_channel_write(UNUSED(int channel), uint16_t val)
+{
+    if (test_dma_got_count >= test_dma_want)
+        return DMA_NODATA;
+    if (test_dma_got_count < 16)
+        test_dma_got[test_dma_got_count] = val;
+    test_dma_got_count++;
+
+    return (test_dma_got_count >= test_dma_want) ? DMA_OVER : 0;
+}
+
 static void
 midi_byte_out(void)
 {
@@ -317,7 +334,6 @@ void ad1848_speed_changed(ad1848_t *ad1848) { abort(); }
 void ad1848_update(ad1848_t *ad1848) { abort(); }
 void ad1848_write(uint16_t addr, uint8_t val, void *priv) { abort(); }
 void *device_add(const device_t *dev) { abort(); }
-int dma_channel_write(int channel, uint16_t val) { abort(); }
 void dma_set_drq(int channel, int set) { abort(); }
 void ess_calc_input_gains(void) { abort(); }
 void ess_filter_cd_audio(int channel, double *buffer, void *priv) { abort(); }
@@ -3017,6 +3033,175 @@ interwave_emulation(void)
     card_reset();
 }
 
+/* A global register of 16 bits, read at 3x4 and 3x5. */
+static uint16_t
+global16(const uint8_t reg)
+{
+    port_out(0x303, reg);
+
+    return port_in(0x304) | (port_in(0x305) << 8);
+}
+
+/* The InterWave's global registers, written with four patterns and read
+   back on a real UltraSound PnP: several that the GF1 only takes writes to
+   read back, some have fewer bits than were kept here, and an index with
+   nothing to read gives the index itself. */
+static void
+interwave_globals(void)
+{
+    static const struct {
+        uint8_t  reg;
+        uint8_t  wide;
+        uint16_t put[4];
+        uint16_t got[4];
+    } regs[] = {
+        { 0x42, 1, { 0x0000, 0xffff, 0xa5a5, 0x5a5a }, { 0x0000, 0xffff, 0xa5a5, 0x5a5a } },
+        { 0x43, 1, { 0x0000, 0xffff, 0xa5a5, 0x5a5a }, { 0x0000, 0xffff, 0xa5a5, 0x5a5a } },
+        { 0x44, 0, { 0x00, 0xff, 0xa5, 0x5a },         { 0x00, 0x0f, 0x05, 0x0a }         },
+        { 0x45, 0, { 0x00, 0xff, 0xa5, 0x5a },         { 0x00, 0x3f, 0x25, 0x1a }         },
+        { 0x46, 0, { 0x00, 0xff, 0xa5, 0x5a },         { 0x00, 0xff, 0xa5, 0x5a }         },
+        { 0x47, 0, { 0x00, 0xff, 0xa5, 0x5a },         { 0x00, 0xff, 0xa5, 0x5a }         },
+        { 0x48, 0, { 0x00, 0xff, 0xa5, 0x5a },         { 0x48, 0x48, 0x48, 0x48 }         },
+        { 0x4a, 0, { 0x00, 0xff, 0xa5, 0x5a },         { 0x4a, 0x4a, 0x4a, 0x4a }         },
+        { 0x4b, 0, { 0x00, 0xff, 0xa5, 0x5a },         { 0x40, 0x5f, 0x45, 0x5a }         },
+        { 0x4d, 0, { 0x00, 0xff, 0xa5, 0x5a },         { 0x4d, 0x4d, 0x4d, 0x4d }         },
+        { 0x4e, 0, { 0x00, 0xff, 0xa5, 0x5a },         { 0x4e, 0x4e, 0x4e, 0x4e }         },
+        { 0x4f, 0, { 0x00, 0xff, 0xa5, 0x5a },         { 0x4f, 0x4f, 0x4f, 0x4f }         },
+        { 0x50, 0, { 0x00, 0xff, 0xa5, 0x5a },         { 0x00, 0xff, 0xa5, 0x5a }         },
+        { 0x53, 0, { 0x00, 0xff, 0xa5, 0x5a },         { 0x00, 0x0f, 0x05, 0x0a }         },
+        { 0x54, 1, { 0x0000, 0xffff, 0xa5a5, 0x5a5a }, { 0x5454, 0x5454, 0x5454, 0x5454 } },
+        { 0x55, 1, { 0x0000, 0xffff, 0xa5a5, 0x5a5a }, { 0x5555, 0x5555, 0x5555, 0x5555 } },
+        { 0x56, 1, { 0x0000, 0xffff, 0xa5a5, 0x5a5a }, { 0x5656, 0x5656, 0x5656, 0x5656 } },
+        /* bit 9, the enable of the DMA interleave, on its own */
+        { 0x57, 1, { 0x0200, 0xfdff, 0xa5a5, 0x585a }, { 0x0200, 0x05ff, 0x05a5, 0x005a } },
+        { 0x58, 1, { 0x0000, 0xffff, 0xa5a5, 0x5a5a }, { 0x0000, 0xffff, 0xa5a5, 0x5a5a } },
+        { 0x5c, 0, { 0x00, 0xff, 0xa5, 0x5a },         { 0x00, 0xff, 0xa5, 0x5a }         },
+        { 0x5d, 0, { 0x00, 0xff, 0xa5, 0x5a },         { 0x00, 0xff, 0xa5, 0x5a }         },
+        { 0x5e, 0, { 0x00, 0xff, 0xa5, 0x5a },         { 0x5e, 0x5e, 0x5e, 0x5e }         },
+        { 0x5f, 0, { 0x00, 0xff, 0xa5, 0x5a },         { 0x00, 0x00, 0x00, 0x00 }         },
+        { 0x60, 0, { 0x00, 0xff, 0xa5, 0x5a },         { 0x00, 0x83, 0x81, 0x02 }         },
+        { 0x61, 0, { 0x00, 0xff, 0xa5, 0x5a },         { 0x61, 0x61, 0x61, 0x61 }         }
+    };
+
+    card_reset();
+    card_is_interwave();
+    gus_iw_power_on(gus);
+
+    for (int mode = 0; mode < 2; mode++) {
+        reg8(0x19, mode);
+        for (unsigned i = 0; i < (sizeof(regs) / sizeof(regs[0])); i++) {
+            for (int p = 0; p < 4; p++) {
+                uint16_t want = regs[i].got[p];
+
+                /* the memory address has 24 bits in the enhanced mode */
+                if ((regs[i].reg == 0x44) && mode)
+                    want = regs[i].put[p];
+                if (regs[i].wide) {
+                    reg16(regs[i].reg, regs[i].put[p]);
+                    CHECK(global16(regs[i].reg) == want);
+                } else {
+                    reg8(regs[i].reg, regs[i].put[p]);
+                    CHECK(global8(regs[i].reg) == want);
+                }
+            }
+            if (regs[i].wide)
+                reg16(regs[i].reg, 0x0000);
+            else
+                reg8(regs[i].reg, 0x00);
+        }
+        CHECK((global8(0x40) == 0x40) && (global8(0x62) == 0x62) && (global8(0x7f) == 0x7f));
+
+        /* the memory address as it stands: three reads with auto-increment
+           (53h bit 0), then across the end of the low word, then without */
+        reg8(0x53, 0x01);
+        reg16(0x43, 0x0021);
+        reg8(0x44, 0x00);
+        port_in(0x307);
+        port_in(0x307);
+        port_in(0x307);
+        CHECK((global16(0x43) == 0x0024) && (global8(0x44) == 0x00));
+        reg16(0x43, 0xfffe);
+        port_in(0x307);
+        port_in(0x307);
+        port_in(0x307);
+        CHECK((global16(0x43) == 0x0001) && (global8(0x44) == 0x01));
+        reg8(0x53, 0x00);
+        reg16(0x43, 0x0021);
+        reg8(0x44, 0x00);
+        port_in(0x307);
+        port_in(0x307);
+        CHECK(global16(0x43) == 0x0021);
+
+        /* DMA from the card's memory on a 16-bit channel: 42h reads the
+           address as it runs, 128 words on; at the end 41h has its bit 6
+           once and the enable bit is down */
+        for (int i = 0; i < 8; i++)
+            poke(0x2000 + i, 0x35 + (7 * i));
+        test_dma_got_count = 0;
+        test_dma_want      = 128;
+        gus->dma           = 7;
+        reg8(0x50, 0x00);
+        reg16(0x42, 0x0100);
+        CHECK(global16(0x42) == 0x0100);
+        reg8(0x41, 0x27);
+        CHECK((test_dma_got_count == 128) && (test_dma_got[0] == 0x3c35) && (test_dma_got[3] == 0x665f));
+        run_frames(8);
+        CHECK((global16(0x42) == 0x0108) && (global8(0x50) == 0x00));
+        CHECK(port_in(0x206) & 0x80);
+        CHECK(global8(0x41) == 0x66);
+        CHECK(global8(0x41) == 0x26);
+        reg8(0x41, 0x00);
+        CHECK(global16(0x42) == 0x0108);
+        reg16(0x42, 0x0000);
+    }
+
+    /* the upper four bits of the memory address are the enhanced mode's */
+    reg8(0x19, 0x01);
+    reg8(0x44, 0xa5);
+    CHECK(global8(0x44) == 0xa5);
+    reg8(0x19, 0x00);
+    CHECK(global8(0x44) == 0x05);
+    reg8(0x19, 0x01);
+    CHECK(global8(0x44) == 0x05);
+    reg8(0x19, 0x00);
+    reg8(0x44, 0xf5);
+    CHECK(global8(0x44) == 0x05);
+    reg8(0x19, 0x01);
+    CHECK(global8(0x44) == 0x05);
+    reg8(0x44, 0x00);
+    reg8(0x19, 0x00);
+
+    /* the jumper register behind 2xB has two bits */
+    port_out(0x20f, 0x06);
+    port_out(0x20b, 0x5a);
+    CHECK(port_in(0x20b) == 0x02);
+    port_out(0x20b, 0xa5);
+    CHECK(port_in(0x20b) == 0x04);
+    port_out(0x20b, 0x06);
+    CHECK(port_in(0x20b) == 0x06);
+    port_out(0x20f, 0x00);
+
+    /* The register read mode (5Bh bit 3): 2xF reads what was written to
+       it, and the AdLib data register reads the timers' control bits, which
+       do not take bit 7. */
+    reg8(0x45, 0x00);
+    reg8(0x5b, global8(0x5b) | 0x08);
+    port_out(0x20f, 0x47);
+    CHECK(port_in(0x20f) == 0x47);
+    timer_start(0x63);
+    CHECK(port_in(0x209) == 0x63);
+    timer_start(0x80);
+    CHECK(port_in(0x209) == 0x63);
+    timer_start(0x00);
+    timer_start(0x80);
+    reg8(0x5b, global8(0x5b) & ~0x08);
+    port_out(0x20f, 0x00);
+    CHECK(port_in(0x20f) == 0x03);
+
+    gus->type = GUS_CLASSIC;
+    card_reset();
+}
+
 /* The InterWave's synthesizer goes into its codec where the AUX1 pins are,
    when I17 bit 1 of the codec says so: with the bit clear a real UltraSound
    PnP has nothing of it on its line output (86 dB down), nor in a recording
@@ -3660,6 +3845,7 @@ main(void)
     interwave_effects();
     interwave_synth_switch();
     interwave_emulation();
+    interwave_globals();
     interwave_memory();
     dac_holds();
     beyond_the_count();

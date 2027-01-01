@@ -416,6 +416,8 @@ typedef struct gus_t {
     uint16_t cur_mpu_addr;
     uint8_t  cur_mpu_irq;
     uint8_t  lmc_ctrl;
+    uint16_t lmc_il_ctrl;
+    uint16_t lmc_il_base;
     uint8_t  compat;
     uint8_t  dec_ctrl;
     uint8_t  iveri;
@@ -608,6 +610,9 @@ static void
 gus_iw_gf1_mode(gus_t *gus)
 {
     gus->iw_enhanced = 0;
+    /* the memory address has 20 bits here: 44h written A5h in the enhanced
+       mode reads 05h from here on, on a real UltraSound PnP */
+    gus->addr &= 0x0fffff;
     memset(gus->synth_upper, 0x00, sizeof(gus->synth_upper));
     for (int d = 0; d < 32; d++) {
         gus->start[d] &= 0x1fffffff;
@@ -964,6 +969,47 @@ gus_gp_read(uint16_t addr, void *priv)
     return ret;
 }
 
+/* The InterWave's global registers that the GF1 only takes writes to, as a
+   real UltraSound PnP reads them: the DMA address (42h) and the memory
+   address (43h, 44h) as they stand after use, the timers' counts (46h, 47h)
+   and the DMA interleave registers (57h, 58h). An index with no register
+   that can be read gives the index in both bytes (what its write left on
+   the bus), and 5Fh gives 00h. */
+static uint16_t
+gus_iw_global_read(const gus_t *gus, const uint16_t other)
+{
+    switch (gus->global) {
+        case 0x42:
+            return (gus->dmaaddr >> 4) & 0xffff;
+        case 0x43:
+            return gus->addr & 0xffff;
+        case 0x44:
+            return (gus->addr >> 8) & 0xff00;
+        case 0x46:
+            return gus->t1l << 8;
+        case 0x47:
+            return gus->t2l << 8;
+        case 0x57:
+            return gus->lmc_il_ctrl;
+        case 0x58:
+            return gus->lmc_il_base;
+        case 0x5f:
+            return 0x0000;
+        case 0x40:
+        case 0x48:
+        case 0x4a:
+        case 0x4d ... 0x4f:
+        case 0x54 ... 0x56:
+        case 0x5e:
+        case 0x61 ... 0x7f:
+            return (gus->global << 8) | gus->global;
+        default:
+            break;
+    }
+
+    return other;
+}
+
 /* Where the general purpose registers answer once their address registers
    (2xB index 3 and 4) were written: at 3xxh on the GF1 cards; on the InterWave
    the compatibility register (59h) has address bits 9 and 8, bits 1-0 for
@@ -1234,9 +1280,13 @@ gus_write(uint16_t addr, uint8_t val, void *priv)
                     break;
 
                 case 0x57: /* LMC DMA Interleave Control */
+                    if (gus->type == GUS_INTERWAVE)
+                        gus->lmc_il_ctrl = (gus->lmc_il_ctrl & 0xff00) | val;
                     break;
 
                 case 0x58: /* LMC DMA Interleave Base */
+                    if (gus->type == GUS_INTERWAVE)
+                        gus->lmc_il_base = (gus->lmc_il_base & 0xff00) | val;
                     break;
 
                 default:
@@ -1488,6 +1538,13 @@ gus_write(uint16_t addr, uint8_t val, void *priv)
                                 }
                             }
                             gus->dmactrl = val & ~0x40;
+                            /* at the terminal count the enable bit falls,
+                               as after an upload: 41h reads 66h and then
+                               26h on a real UltraSound PnP */
+                            if (gus->dmaover) {
+                                gus->dmaover = 0;
+                                gus->dmactrl &= 0xfe;
+                            }
                             gus->irqnext = 1;
                         } else {
                             c = 0;
@@ -1564,12 +1621,17 @@ gus_write(uint16_t addr, uint8_t val, void *priv)
                         gus->addr = (gus->addr & 0xf00ff) | (val << 8);
                     break;
                 case 0x44: /*Address high*/
-                    if (gus->type == GUS_INTERWAVE)
+                    /* the InterWave's other four bits are the enhanced
+                       mode's (gus_iw_gf1_mode()) */
+                    if (gus->type == GUS_INTERWAVE && gus->iw_enhanced)
                         gus->addr = (gus->addr & 0x00ffff) | ((val << 16) & 0xff0000);
                     else
                         gus->addr = (gus->addr & 0x0ffff) | ((val << 16) & 0xf0000);
                     break;
                 case 0x45: /*Timer control*/
+                    /* the InterWave's has six bits */
+                    if (gus->type == GUS_INTERWAVE)
+                        val &= 0x3f;
                     /* without its enable a timer's IRQ is gone, from 2x6
                        and from bits 2 and 1 of 2x8 */
                     if (!(val & 4)) {
@@ -1682,7 +1744,7 @@ gus_write(uint16_t addr, uint8_t val, void *priv)
 
                 case 0x53: /* LMC Control */
                     if (gus->type == GUS_INTERWAVE)
-                        gus->lmc_ctrl = val;
+                        gus->lmc_ctrl = val & 0x0f;
                     break;
 
                 case 0x54: /* LMC Record FIFO Base */
@@ -1694,10 +1756,16 @@ gus_write(uint16_t addr, uint8_t val, void *priv)
                 case 0x56: /* LMC FIFO Size */
                     break;
 
+                /* DMA interleave is not done here; the two registers
+                   read back what was written. */
                 case 0x57: /* LMC DMA Interleave Control */
+                    if (gus->type == GUS_INTERWAVE)
+                        gus->lmc_il_ctrl = (gus->lmc_il_ctrl & 0x00ff) | ((val & 0x07) << 8);
                     break;
 
                 case 0x58: /* LMC DMA Interleave Base */
+                    if (gus->type == GUS_INTERWAVE)
+                        gus->lmc_il_base = (gus->lmc_il_base & 0x00ff) | (val << 8);
                     break;
 
                 case 0x59: /* Compatibility */
@@ -1734,7 +1802,7 @@ gus_write(uint16_t addr, uint8_t val, void *priv)
 
                 case 0x60: /* Emulation IRQ */
                     if (gus->type == GUS_INTERWAVE) {
-                        gus->emuirq = val & 0xbf;
+                        gus->emuirq = val & 0x83;
                         if (gus->cur_sb_irq != 0) {
                             if (val & 0x01)
                                 picint(1 << gus->cur_sb_irq);
@@ -1914,6 +1982,10 @@ gus_write(uint16_t addr, uint8_t val, void *priv)
                         }
 
                         gus->jumper = val;
+                    } else if (gus->type == GUS_INTERWAVE) {
+                        /* two bits that read back; the ports themselves
+                           are Plug and Play's */
+                        gus->jumper = val & 0x06;
                     }
                     break;
 
@@ -2160,7 +2232,9 @@ gus_read(uint16_t addr, void *priv)
         case 0x20F:
             /* The InterWave's: bit 0 reads 1, bit 1 is the enable of the
                IRQ and DMA lines (2x0 bit 3), above them the flags. */
-            if (gus->type == GUS_INTERWAVE)
+            if ((gus->type == GUS_INTERWAVE) && (gus->iveri & 0x08))
+                val = gus->reg_ctrl; /* register read mode (5Bh bit 3) */
+            else if (gus->type == GUS_INTERWAVE)
                 val = gus->usrr | 0x01 | ((gus->latch_enable & 0x08) ? 0x02 : 0x00);
             else if (gus->type > GUS_CLASSIC)
                 val = gus->usrr;
@@ -2281,6 +2355,8 @@ gus_read(uint16_t addr, void *priv)
                     break;
 
                 default:
+                    if (gus->type == GUS_INTERWAVE)
+                        val = gus_iw_global_read(gus, val) & 0xff;
                     break;
             }
             break;
@@ -2377,8 +2453,10 @@ gus_read(uint16_t addr, void *priv)
                     return val;
 
                 case 0x4B: /*Joystick trim DAC*/
-                    gus_log(gus->log, "GUS read: port = %04X, val = %02X\n", addr, gus->joy_trim);
-                    return gus->joy_trim;
+                    /* the InterWave's has five bits, and bit 6 reads set */
+                    val = (gus->type == GUS_INTERWAVE) ? ((gus->joy_trim & 0x1f) | 0x40) : gus->joy_trim;
+                    gus_log(gus->log, "GUS read: port = %04X, val = %02X\n", addr, val);
+                    return val;
 
                 case 0x4c: /*Reset*/
                 case 0xcc:
@@ -2491,6 +2569,8 @@ gus_read(uint16_t addr, void *priv)
                     break;
 
                 default:
+                    if (gus->type == GUS_INTERWAVE)
+                        val = gus_iw_global_read(gus, val << 8) >> 8;
                     break;
             }
             break;
@@ -2598,6 +2678,10 @@ gus_read(uint16_t addr, void *priv)
             nmi = 0;
 #endif /* OLD_NMI_BEHAVIOR */
             val = gus->ad_data;
+            /* the InterWave's register read mode (5Bh bit 3): the timers'
+               control bits as they were written */
+            if ((gus->type == GUS_INTERWAVE) && (gus->iveri & 0x08))
+                val = gus->ad_timer_ctrl;
             break;
         case 0x389:
             if (((gus->type != GUS_ACE) || device_get_config_int("adlib_ports")) && (gus->type != GUS_EXTREME) && (gus->type != GUS_VIPERMAX))
@@ -4747,6 +4831,15 @@ gus_pnp_config_changed(const uint8_t ld, isapnp_device_config_t *config, void *p
                     gus_log(gus->log, "Updating InterWave IRQ to %i\n", gus->cur_irq1);
                     ad1848_setirq(&gus->ad1848, gus->irq);
                 }
+                /* The device's second IRQ is channel 2, the MIDI port's:
+                   a real UltraSound PnP set up with IRQ 7 and IRQ 11 has
+                   its MIDI interrupt on 11 and the rest on 7. */
+                if (config->irq[1].irq != ISAPNP_IRQ_DISABLED) {
+                    gus->cur_irq2 = config->irq[1].irq;
+                    gus->irq2     = gus->cur_irq2;
+                    gus->irq_midi = gus->cur_irq2;
+                    gus_log(gus->log, "Updating InterWave IRQ 2 to %i\n", gus->cur_irq2);
+                }
                 if (config->dma[0].dma != ISAPNP_DMA_DISABLED) {
                     gus->cur_dma1 = config->dma[0].dma;
                     gus->dma      = gus->cur_dma1;
@@ -4760,34 +4853,21 @@ gus_pnp_config_changed(const uint8_t ld, isapnp_device_config_t *config, void *p
                     ad1848_setdma(&gus->ad1848, gus->dma2);
                 }
             }
+            /* What the GF1's interrupt and DMA control registers (2xB)
+               read: the configured lines in the GF1's codes, and nothing
+               in bits 7 and 6. A real UltraSound PnP reads 24h with both
+               IRQs on 7, 2Ch with the second on 11, and 2Dh for DMA 7. */
             uint8_t old_udci = gus->dma_ctrl & 0xc0;
             uint8_t old_uici = gus->irq_ctrl & 0xc0;
             uint8_t new_irq1 = 0;
+            uint8_t new_irq2 = 0;
             uint8_t new_dma1 = 0;
             uint8_t new_dma2 = 0;
-            switch (gus->irq) {
-                case 2:
-                case 9:
-                    new_irq1 = 1;
-                    break;
-                case 3:
-                    new_irq1 = 3;
-                    break;
-                case 5:
-                    new_irq1 = 2;
-                    break;
-                case 7:
-                    new_irq1 = 4;
-                    break;
-                case 11:
-                    new_irq1 = 5;
-                    break;
-                case 12:
-                    new_irq1 = 6;
-                    break;
-                case 15:
-                    new_irq1 = 7;
-                    break;
+            for (uint8_t code = 1; code < 8; code++) {
+                if ((gus->irq == gus_gf1_irqs[code]) || ((gus->irq == 9) && (code == 1)))
+                    new_irq1 = code;
+                if ((gus->irq_midi == gus_midi_irqs[code]) || ((gus->irq_midi == 9) && (code == 1)))
+                    new_irq2 = code;
             }
             switch (gus->dma) {
                 case 1:
@@ -4830,7 +4910,7 @@ gus_pnp_config_changed(const uint8_t ld, isapnp_device_config_t *config, void *p
                     break;
             }
             gus->dma_ctrl = old_udci | (new_dma2 << 3) | new_dma1;
-            gus->irq_ctrl = old_uici | new_irq1 | 0xc0;
+            gus->irq_ctrl = old_uici | (new_irq2 << 3) | new_irq1;
             break;
         case 1: /* IDE CD-ROM */
             if (gus->iw_atapi)
