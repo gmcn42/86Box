@@ -2937,6 +2937,40 @@ interwave_emulation(void)
     CHECK(emu_state(0x00, 0x00, 0x03, 0) && (port_in(0x20c) == 0xc3));
     reg8(0x45, 0x00);
 
+    /* 2xC with 2xF bit 5: bit 7 reads a flip-flop that turns over with every
+       read of 2xC, also the reads without the bit. What was written stays,
+       and writes to 2xC and 2xD do not turn it. */
+    {
+        uint8_t first;
+
+        port_out(0x20d, 0xc3);
+        CHECK(port_in(0x20c) == 0xc3);
+        port_out(0x20f, 0x20);
+        first = port_in(0x20c);
+        CHECK((first & 0x7f) == 0x43);
+        CHECK(port_in(0x20c) == (first ^ 0x80));
+        port_out(0x20c, 0xc3);
+        CHECK(port_in(0x20c) == first);
+        port_out(0x20d, 0xc3);
+        CHECK(port_in(0x20c) == (first ^ 0x80));
+        /* one read without the bit, and two */
+        port_out(0x20f, 0x00);
+        CHECK(port_in(0x20c) == 0xc3);
+        port_out(0x20f, 0x20);
+        CHECK(port_in(0x20c) == (first ^ 0x80));
+        port_out(0x20f, 0x00);
+        CHECK((port_in(0x20c) == 0xc3) && (port_in(0x20c) == 0xc3));
+        port_out(0x20f, 0x20);
+        CHECK(port_in(0x20c) == first);
+        /* another byte: the flip-flop goes on as it was */
+        port_out(0x20d, 0x3c);
+        CHECK(port_in(0x20c) == ((first ^ 0x80) & 0x80) + 0x3c);
+        CHECK(port_in(0x20c) == (first & 0x80) + 0x3c);
+        port_out(0x20f, 0x00);
+        CHECK(port_in(0x20c) == 0x3c);
+        CHECK(emu_state(0x00, 0x00, 0x03, 0));
+    }
+
     /* a read of 2xE, with 2xF bit 7 and nothing of 45h */
     port_out(0x20e, 0x99);
     CHECK((port_in(0x20e) == 0x99) && emu_state(0x00, 0x00, 0x03, 0));

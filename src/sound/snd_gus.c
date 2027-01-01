@@ -304,6 +304,7 @@ typedef struct gus_t {
 
     uint8_t sb_2xa;
     uint8_t sb_2xc;
+    uint8_t sb_2xc_toggle;
     uint8_t sb_2xe;
     uint8_t sb_ctrl;
     int     sb_nmi;
@@ -2644,7 +2645,15 @@ gus_read(uint16_t addr, void *priv)
 
         case 0x20c:
             val = gus->sb_2xc;
-            if (gus->reg_ctrl & 0x20)
+            if (gus->type == GUS_INTERWAVE) {
+                /* The InterWave has a flip-flop that turns over with
+                   every read, and with 2xF bit 5 it is what bit 7 reads.
+                   What was written stays, and writes do not turn it (a
+                   real UltraSound PnP). */
+                gus->sb_2xc_toggle ^= 0x80;
+                if (gus->reg_ctrl & 0x20)
+                    val = (val & 0x7f) | gus->sb_2xc_toggle;
+            } else if (gus->reg_ctrl & 0x20)
                 gus->sb_2xc ^= 0x80;
             break;
         case 0x20e:
@@ -5652,6 +5661,7 @@ gus_pnp_init(const device_t *info)
     gus->compat   = 0x1f;
     gus->dec_ctrl = 0x7f;
     gus->mpu401b  = 0x30;
+    gus->joy_trim = 29; /* as after a reset (gus_reset()) */
 
     /* Compaq/STB UltraSound 32 is Rev C, other models are Rev B */
     /* NOTE: Windows NT beta drivers bluescreen on Rev C due to a bug */
