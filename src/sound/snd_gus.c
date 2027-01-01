@@ -995,12 +995,13 @@ gus_iw_global_read(const gus_t *gus, const uint16_t other)
             return (gus->dmaaddr >> 4) & 0xffff;
         case 0x43:
             return gus->addr & 0xffff;
+        /* registers of one byte, at 3x5 */
         case 0x44:
-            return (gus->addr >> 8) & 0xff00;
+            return ((gus->addr >> 8) & 0xff00) | (other & 0x00ff);
         case 0x46:
-            return gus->t1l << 8;
+            return (gus->t1l << 8) | (other & 0x00ff);
         case 0x47:
-            return gus->t2l << 8;
+            return (gus->t2l << 8) | (other & 0x00ff);
         case 0x57:
             return gus->lmc_il_ctrl;
         case 0x58:
@@ -1043,12 +1044,14 @@ gus_gp_remap(gus_t *gus, int set1, int set2)
         gus->cur_gp2 = 0;
         set2         = 1;
     }
-    if (set1) {
+    /* (address 000h, the InterWave's with 59h and the register at 0, is
+       "nowhere" here) */
+    if (set1 && gp1) {
         io_sethandler(gp1, 0x0001, gus_gp_read, NULL, NULL, gus_gp_write, NULL, NULL, gus);
         gus->cur_gp1 = gp1;
         gus_log(gus->log, "GUS GP 1 address change: new addr = %04X\n", gus->cur_gp1);
     }
-    if (set2) {
+    if (set2 && gp2) {
         io_sethandler(gp2, 0x0001, gus_gp_read, NULL, NULL, gus_gp_write, NULL, NULL, gus);
         gus->cur_gp2 = gp2;
         gus_log(gus->log, "GUS GP 2 address change: new addr = %04X\n", gus->cur_gp2);
@@ -1977,10 +1980,10 @@ gus_write(uint16_t addr, uint8_t val, void *priv)
                 case 5:
                     /* the flags of the 2xF read, and on the InterWave
                        their interrupt with them */
-                    if (gus->type > GUS_CLASSIC) {
+                    if (gus->type > GUS_CLASSIC)
                         gus->usrr = 0;
+                    if (gus->type == GUS_INTERWAVE)
                         gus_update_int_status(gus);
-                    }
                     break;
                 case 6:
                     if (gus->type > GUS_CLASSIC && gus->type != GUS_INTERWAVE) {
