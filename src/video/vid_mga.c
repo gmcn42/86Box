@@ -776,7 +776,7 @@ mystique_out(uint16_t addr, uint8_t val, void *priv)
     if ((((addr & 0xFFF0) == 0x3D0 || (addr & 0xFFF0) == 0x3B0) && addr < 0x3de) && !(svga->miscout & 1))
         addr ^= 0x60;
 
-    if (mystique->type == MGA_2064W)
+    if (mystique->type == MGA_2064W || mystique->type == MGA_2164W)
         val &= svga_vga_bits(svga, addr);
 
     switch (addr) {
@@ -997,8 +997,8 @@ mystique_in(uint16_t addr, void *priv)
                         if (svga->colournocare & (1 << i))
                             temp &= ~(svga->latch.b[i] ^ ((svga->colourcompare & (1 << i)) ? 0xff : 0x00));
                     }
-                } else if ((mystique->type == MGA_2064W) && svga->chain4)
-                    /* And in chain-4 mode both bits are the address' (Millennium). */
+                } else if ((mystique->type == MGA_2064W || mystique->type == MGA_2164W) && svga->chain4)
+                    /* And in chain-4 mode both bits are the address' (Millennium, Millennium II). */
                     temp = svga->latch.b[addr & 3];
                 else if (svga->chain2_read)
                     temp = svga->latch.b[(svga->readplane & 2) | 1];
@@ -7433,8 +7433,10 @@ mystique_init(const device_t *info)
         mystique->svga.conv_16to32       = tvp3026_conv_16to32;
         if (mystique->type == MGA_2064W)
             mystique->svga.vga_rules = VGA_RULES_MILLENNIUM;
-        if (mystique->type == MGA_2164W)
+        if (mystique->type == MGA_2164W) {
+            mystique->svga.vga_rules   = VGA_RULES_MILLENNIUM2;
             mystique->svga.decode_mask = 0xffffff;
+        }
 
         tvp3026_gpio(mystique_tvp3026_gpio_read, mystique_tvp3026_gpio_write, mystique, mystique->svga.ramdac);
     } else {

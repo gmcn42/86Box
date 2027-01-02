@@ -101,8 +101,44 @@ The other three differ from these, and are not described here.
   it did before for them.
 * Whether any of this holds in extended modes.
 * Other chips of the same makers. The Rage 128 GL of the PCI boards, the other
-  Mach64 chips and the other Matrox chips keep what they did before. The TVP3026
-  is the exception: the other cards that have it get its palette access too.
+  Mach64 chips and the other Matrox chips keep what they did before, but for
+  the Millennium II (next section). The TVP3026 is the exception: the other
+  cards that have it get its palette access too.
+
+## A seventh card: the Millennium II
+
+A Matrox Millennium II (MGA-2164W, PCI, 4 MB, BIOS 1.5) ran the same disk
+(version 3) nine times. It sits in a modern PC and was passed through to 86Box
+(VFIO), so the program ran in a guest whose clock is not the card's: what is
+read from registers and memory is exact, what depends on when the guest looks
+is not.
+
+* Registers and memory: the 50 records of the BIOS modes' registers, the
+  memory windows, the latches, chain-4, the DAC sequences, the access rules and
+  the register bits are the same in all nine runs. 49 are those of the
+  Millennium.
+* The one that differs: chain-4 without extended memory (sequencer 4 bit 1
+  clear). The Millennium II keeps A15 and A14 there, the Millennium drops them.
+* Picture: photos from a capture card on its VGA output show the underline in
+  modes 7 and 3, no cursor with a start below its end, and mode 13h going
+  through the palette registers, as on the Millennium. The color bits of 3DAh
+  could be read in step with the picture in one run of the nine. That run has
+  the cursor blinking every 16 frames and characters every 32, the display flag
+  in step with the lines, the first line below a split doubled, and a start
+  address that still counts when written well after the retrace flag.
+* Timing, all nine runs: the retrace flag is 1.7 to 1.9 lines long by the
+  guest's clock (2 on the Millennium, 16 and more where it starts with the
+  blank), and the widths for CRTC 1 from 4Fh down to 4Ah fall by about one
+  character each.
+* Not settled: bit 7 of 3C2h rises about 435 lines after the flag in mode 3 and
+  about 510 in mode 12h, near the Millennium's 436 and 514. But it read 0 again
+  two frames later in every run, where the Millennium's stays set, and no
+  request can be seen through the passthrough. The interrupt is unchanged for
+  this card.
+
+So the Millennium II has the Millennium's rules but for chain-4 without
+extended memory (`VGA_RULES_MILLENNIUM2`). The Mystique and the G100 were not
+measured.
 
 ## Tests
 
