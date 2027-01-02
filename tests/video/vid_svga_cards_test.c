@@ -32,16 +32,22 @@
 #define ROW_PIXELS 2048
 #define ROWS       1100
 
-enum { MILLENNIUM = 1, RAGE2C = 2, RAGE128 = 4 };
+enum { MILLENNIUM = 1, RAGE2C = 2, RAGE128 = 4, MILLENNIUM2 = 8 };
+
+/* The Millennium II was measured to be as the Millennium in all that is tested here but chain-4
+   without extended memory. */
+#define IS_MILLENNIUM(c) ((c) & (MILLENNIUM | MILLENNIUM2))
+#define CARDS            4
 
 static const struct {
     const char *name;
     int         id;
     uint32_t    rules;
-} cards[3] = {
+} cards[CARDS] = {
     { "Millennium", MILLENNIUM, VGA_RULES_MILLENNIUM },
     { "Rage IIC", RAGE2C, VGA_RULES_RAGE2C },
-    { "Rage 128 Pro", RAGE128, VGA_RULES_RAGE128 }
+    { "Rage 128 Pro", RAGE128, VGA_RULES_RAGE128 },
+    { "Millennium II", MILLENNIUM2, VGA_RULES_MILLENNIUM2 }
 };
 
 typedef struct bios_mode_t {
@@ -81,7 +87,7 @@ static void
 card_out(uint16_t addr, uint8_t val, void *priv)
 {
     val &= svga_vga_bits(svga, addr);
-    if ((card == MILLENNIUM) && (addr >= 0x3c6) && (addr <= 0x3c9)) {
+    if (IS_MILLENNIUM(card) && (addr >= 0x3c6) && (addr <= 0x3c9)) {
         tvp3026_ramdac_out(addr, 0, 0, val, svga->ramdac, svga);
         return;
     }
@@ -106,7 +112,7 @@ card_in(uint16_t addr, void *priv)
 {
     if (addr == 0x3d5)
         return svga->crtc[svga->crtcreg];
-    if ((card == MILLENNIUM) && (addr >= 0x3c6) && (addr <= 0x3c9) && (addr != 0x3c7))
+    if (IS_MILLENNIUM(card) && (addr >= 0x3c6) && (addr <= 0x3c9) && (addr != 0x3c7))
         return tvp3026_ramdac_in(addr, 0, 0, svga->ramdac, svga);
     return svga_in(addr, priv);
 }
@@ -143,7 +149,7 @@ check(int ok, const char *what)
 {
     const char *name = "";
 
-    for (int i = 0; i < 3; i++) {
+    for (int i = 0; i < CARDS; i++) {
         if (cards[i].id == card)
             name = cards[i].name;
     }
@@ -373,7 +379,7 @@ test_palette_access(void)
     check((in_attr(0x01) == 0x01), "3C1h is read only");
     inp(0x3da);
     outp(0x3c0, 0x21);
-    check(inp(0x3c1) == ((card == MILLENNIUM) ? 0x3f : 0x00), "palette read while it is displayed");
+    check(inp(0x3c1) == (IS_MILLENNIUM(card) ? 0x3f : 0x00), "palette read while it is displayed");
     outp(0x3c0, 0x3e);
     outp(0x3c0, 0x02);
     outp(0x3c0, 0x15);
@@ -516,7 +522,8 @@ test_chain4(void)
     set_mode(&mode_12);
 }
 
-/* The Millennium's chain-4: address, GC 6, SEQ 4, and the offset in the planes. */
+/* The Millennium's chain-4: address, GC 6, SEQ 4, and the offset in the planes, on the Millennium
+   and on the Millennium II. They differ without extended memory (SEQ 4 bit 1 clear). */
 static void
 test_chain4_64k(void)
 {
@@ -524,16 +531,20 @@ test_chain4_64k(void)
         uint32_t addr;
         uint8_t  gdc6;
         uint8_t  seq4;
-        uint16_t offset;
+        uint16_t offset[2];
     } cases[] = {
-        { 0xa0005, 0x05, 0x0e, 0x0004 }, { 0xa4001, 0x05, 0x0e, 0x4000 }, { 0xac006, 0x05, 0x0e, 0xc004 }, { 0xa4001, 0x05, 0x0c, 0x0000 },
-        { 0xac006, 0x05, 0x0c, 0x0004 }, { 0xac005, 0x01, 0x0e, 0xc004 }, { 0xb0002, 0x01, 0x0e, 0x0000 }, { 0xbc007, 0x03, 0x0e, 0xc004 }
+        { 0xa0005, 0x05, 0x0e, { 0x0004, 0x0004 } }, { 0xa4001, 0x05, 0x0e, { 0x4000, 0x4000 } },
+        { 0xac006, 0x05, 0x0e, { 0xc004, 0xc004 } }, { 0xa4001, 0x05, 0x0c, { 0x0000, 0x4000 } },
+        { 0xac006, 0x05, 0x0c, { 0x0004, 0xc004 } }, { 0xac005, 0x01, 0x0e, { 0xc004, 0xc004 } },
+        { 0xb0002, 0x01, 0x0e, { 0x0000, 0x0000 } }, { 0xbc007, 0x03, 0x0e, { 0xc004, 0xc004 } }
     };
     int bad = 0;
 
     if (!(svga->vga_rules & VGA_RULE_CHAIN4_64K))
         return;
     for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        const uint16_t offset = cases[i].offset[(card == MILLENNIUM2) ? 1 : 0];
+
         set_mode(&mode_13);
         out_indexed(0x3ce, 6, cases[i].gdc6);
         out_indexed(0x3c4, 4, cases[i].seq4);
@@ -541,8 +552,8 @@ test_chain4_64k(void)
         bad += read_byte(cases[i].addr) != 0xa5;
         set_planar();
         out_indexed(0x3ce, 4, cases[i].addr & 3);
-        bad += read_byte(0xa0000 + cases[i].offset) != 0xa5;
-        write_byte(0xa0000 + cases[i].offset, 0x00);
+        bad += read_byte(0xa0000 + offset) != 0xa5;
+        write_byte(0xa0000 + offset, 0x00);
     }
     check(!bad, "chain-4 offsets");
     set_mode(&mode_12);
@@ -608,7 +619,7 @@ test_status(void)
                   { &mode_13, { 13.04, 7.04 }, { 2.01, 16.00 } } };
 
     for (size_t i = 0; i < sizeof(tests) / sizeof(tests[0]); i++) {
-        const int n    = (card == MILLENNIUM) ? 0 : 1;
+        const int n    = IS_MILLENNIUM(card) ? 0 : 1;
         double    now  = 0.0;
         double    end  = 0.0;
         double    rise = 0.0;
@@ -727,7 +738,7 @@ test_dac(void)
 static void
 test_blink(void)
 {
-    if (card != MILLENNIUM)
+    if (!IS_MILLENNIUM(card))
         return;
     set_text();
     put_text(0, 0, 0xdb, 0x84);
@@ -847,7 +858,7 @@ main(void)
     video_6to8 = table_6to8;
     video_monitor_pending->target_buffer = &bitmap;
 
-    for (int i = 0; i < 3; i++) {
+    for (int i = 0; i < CARDS; i++) {
         svga = calloc(1, sizeof(svga_t));
         if (!svga)
             return 2;
